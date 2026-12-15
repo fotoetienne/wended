@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Wended</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <h1>Wended</h1>
+          <span class="subtitle">The maze is the weapon</span>
+        </div>
+
+        <div class="status-pills">
+          <div class="pill" id="pill-mode">Build</div>
+          <div class="pill" id="pill-allowance">Allowance: <strong id="allowance-val">0 / 40</strong></div>
+          <div class="pill hidden" id="pill-clock">0:00</div>
+          <div class="pill hidden" id="pill-intent">Defend</div>
+        </div>
+      </header>
+
+      <main class="stage">
+        <div class="board-wrap">
+          <canvas id="board" width="660" height="660"></canvas>
+
+          <div id="result-overlay" class="overlay hidden">
+            <div class="result-card">
+              <h2 id="result-title">Victory</h2>
+              <p id="result-subtitle" class="muted"></p>
+              <div class="result-stats">
+                <div><span class="label">Duration</span><strong id="stat-duration">0.0s</strong></div>
+                <div><span class="label">Friendly Survivors</span><strong id="stat-survivors">8 / 8</strong></div>
+                <div><span class="label">Enemies Defeated</span><strong id="stat-enemies">0</strong></div>
+              </div>
+              <div class="result-actions">
+                <button id="btn-result-retry" class="btn secondary">Retry Battle</button>
+                <button id="btn-result-edit" class="btn primary">Edit Maze</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="panel">
+          <!-- Build Controls -->
+          <section id="build-controls" class="card">
+            <div class="card-header">
+              <h2>Construct</h2>
+              <div class="inline-actions">
+                <button id="btn-undo" class="btn icon" title="Undo (Ctrl+Z)">↶</button>
+                <button id="btn-redo" class="btn icon" title="Redo (Ctrl+Y)">↷</button>
+                <button id="btn-clear" class="btn small ghost">Clear</button>
+              </div>
+            </div>
+
+            <div class="tool-grid">
+              <button class="tool-btn active" data-tool="wall">
+                <span class="swatch swatch-wall"></span>
+                <span>Wall <small>(1)</small></span>
+              </button>
+              <button class="tool-btn" data-tool="gate">
+                <span class="swatch swatch-gate"></span>
+                <span>Gate <small>(1)</small></span>
+              </button>
+              <button class="tool-btn" data-tool="home">
+                <span class="swatch swatch-home"></span>
+                <span>Home <small>(free)</small></span>
+              </button>
+              <button class="tool-btn" data-tool="erase">
+                <span class="swatch swatch-erase"></span>
+                <span>Erase</span>
+              </button>
+            </div>
+
+            <p class="hint">
+              Drag along grid edges to place walls or gates. Tap an existing wall with Gate to convert it.
+            </p>
+
+            <div class="field-group">
+              <label for="select-preset">Load Preset Layout</label>
+              <select id="select-preset"></select>
+            </div>
+
+            <div class="field-group">
+              <label for="select-level">Opponent</label>
+              <select id="select-level"></select>
+            </div>
+
+            <button id="btn-start" class="btn primary large">Start Battle</button>
+          </section>
+
+          <!-- Battle Controls -->
+          <section id="battle-controls" class="card hidden">
+            <div class="card-header">
+              <h2>Battle</h2>
+              <span class="muted small-text" id="battle-force-summary">8 vs 0</span>
+            </div>
+
+            <div class="speed-row">
+              <button id="btn-pause" class="btn secondary">Pause</button>
+              <div class="segmented">
+                <button class="seg-btn active" data-speed="1">1×</button>
+                <button class="seg-btn" data-speed="2">2×</button>
+                <button class="seg-btn" data-speed="4">4×</button>
+              </div>
+            </div>
+
+            <div class="battle-actions">
+              <button id="btn-restart" class="btn secondary">Restart</button>
+              <button id="btn-edit" class="btn ghost">Edit Maze</button>
+            </div>
+
+            <label class="toggle-row">
+              <input type="checkbox" id="chk-enemy-map" />
+              <span>Show enemy discovered map</span>
+            </label>
+          </section>
+
+          <!-- Inspector -->
+          <section id="inspector" class="card">
+            <div class="card-header">
+              <h2>Inspector</h2>
+              <span class="muted small-text">Click an agent or base</span>
+            </div>
+            <div id="inspector-body" class="inspector-body">
+              <p class="muted">Select any agent during battle to see its live intention and health.</p>
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>
