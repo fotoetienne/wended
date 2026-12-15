@@ -59,7 +59,7 @@ darkMediaQuery.addEventListener('change', (ev) => {
 // Register offline PWA service worker (gracefully ignored if unsupported or non-secure origin)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {
       // Service workers require HTTPS or localhost; silently skip on plain HTTP LAN
     });
   });
