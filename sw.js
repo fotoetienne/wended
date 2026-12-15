@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wended-v0.3.2';
+const CACHE_NAME = 'wended-v0.3.3';
 
 const APP_SHELL = [
   '/',
@@ -10,6 +10,7 @@ const APP_SHELL = [
   '/icons/icon-512.png',
   '/src/ui/main.ts',
   '/src/ui/renderer.ts',
+  '/src/ui/share.ts',
   '/src/ui/storage.ts',
   '/src/bench/layouts.ts',
   '/src/sim/ai.ts',

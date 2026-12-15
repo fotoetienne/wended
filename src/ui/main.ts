@@ -2,7 +2,7 @@ import { BENCHMARK_LAYOUTS } from '../bench/layouts.ts';
 import { runAutonomousAI } from '../sim/ai.ts';
 import { Simulation } from '../sim/engine.ts';
 import { coordsEqual, inRect, isEdgeBuildable, makeEdgeId } from '../sim/grid.ts';
-import { ALL_UI_LEVELS, PROGRESSION_LEVELS } from '../sim/levels.ts';
+import { ALL_UI_LEVELS, getLevelById, PROGRESSION_LEVELS } from '../sim/levels.ts';
 import type { Coord, EdgePlacement, LevelConfig, MazeConfig } from '../sim/types.ts';
 import { DEFAULT_SIM_PARAMS } from '../sim/types.ts';
 import {
@@ -14,6 +14,11 @@ import {
   squareToPixelCenter,
 } from './renderer.ts';
 import type { BoardTheme, VisualEffect } from './renderer.ts';
+import {
+  buildShareUrl,
+  decodeSharedMaze,
+  extractShareToken,
+} from './share.ts';
 import {
   loadLevelProgress,
   loadMazeLocal,
@@ -101,6 +106,7 @@ const selectLevel = document.getElementById('select-level') as HTMLSelectElement
 const levelDesc = document.getElementById('level-desc')!;
 const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
 const btnRedo = document.getElementById('btn-redo') as HTMLButtonElement;
+const btnShare = document.getElementById('btn-share') as HTMLButtonElement;
 const btnClear = document.getElementById('btn-clear') as HTMLButtonElement;
 const btnStart = document.getElementById('btn-start') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
@@ -116,6 +122,7 @@ const statSurvivors = document.getElementById('stat-survivors')!;
 const statEnemies = document.getElementById('stat-enemies')!;
 const btnResultRetry = document.getElementById('btn-result-retry') as HTMLButtonElement;
 const btnResultEdit = document.getElementById('btn-result-edit') as HTMLButtonElement;
+const btnResultShare = document.getElementById('btn-result-share') as HTMLButtonElement;
 const btnResultNext = document.getElementById('btn-result-next') as HTMLButtonElement;
 const btnResetZoom = document.getElementById('btn-reset-zoom') as HTMLButtonElement;
 
@@ -667,6 +674,66 @@ function showResultOverlay(): void {
   const progIdx = PROGRESSION_LEVELS.findIndex((l) => l.id === currentLevel.id);
   const hasNext = sim.outcome === 'victory' && progIdx >= 0 && progIdx + 1 < PROGRESSION_LEVELS.length;
   btnResultNext.classList.toggle('hidden', !hasNext);
+  btnResultShare.classList.toggle('hidden', sim.outcome !== 'victory');
+  btnResultShare.textContent = 'Share Maze';
+}
+
+async function shareCurrentMaze(triggerBtn: HTMLButtonElement, victoryDurationSec?: number): Promise<void> {
+  const url = buildShareUrl(window.location.origin + window.location.pathname, {
+    maze,
+    levelId: currentLevel.id,
+    seed: battleSeed,
+  });
+  const text =
+    victoryDurationSec !== undefined
+      ? `I beat ${currentLevel.name} in ${victoryDurationSec.toFixed(1)}s on wended! Try my maze:`
+      : `Try my ${currentLevel.name} maze on wended:`;
+
+  // Prefer native mobile share sheet when available
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: 'wended', text, url });
+      return;
+    } catch (err) {
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+        return;
+      }
+    }
+  }
+
+  // Fallback: copy shareable link to clipboard
+  const prevLabel = triggerBtn.textContent ?? 'Share';
+  try {
+    await navigator.clipboard.writeText(url);
+    triggerBtn.textContent = 'Copied!';
+  } catch {
+    window.prompt('Copy your maze link:', url);
+    return;
+  }
+  window.setTimeout(() => {
+    triggerBtn.textContent = prevLabel;
+  }, 1800);
+}
+
+function tryLoadMazeFromUrl(pushCurrentToUndo = false): boolean {
+  const token = extractShareToken(window.location);
+  if (!token) return false;
+  const decoded = decodeSharedMaze(token);
+  if (!decoded) return false;
+
+  if (pushCurrentToUndo) {
+    pushUndoSnapshot();
+  }
+  maze = decoded.maze;
+  const matchedLevel = getLevelById(decoded.levelId);
+  if (matchedLevel) {
+    currentLevel = matchedLevel;
+    selectLevel.value = matchedLevel.id;
+  }
+  if (decoded.seed !== undefined) {
+    battleSeed = decoded.seed;
+  }
+  return true;
 }
 
 // Populate presets & levels
@@ -746,6 +813,15 @@ btnRedo.addEventListener('click', () => {
   saveMazeLocal(maze);
   updateUndoRedoButtons();
   updateHUD();
+});
+
+btnShare.addEventListener('click', () => {
+  void shareCurrentMaze(btnShare);
+});
+
+btnResultShare.addEventListener('click', () => {
+  const durSec = sim ? (sim.metrics.durationTicks * sim.params.tickMs) / 1000 : undefined;
+  void shareCurrentMaze(btnResultShare, durSec);
 });
 
 btnClear.addEventListener('click', () => {
@@ -1066,6 +1142,14 @@ function frame(now: number): void {
 
   requestAnimationFrame(frame);
 }
+
+tryLoadMazeFromUrl(false);
+window.addEventListener('hashchange', () => {
+  if (tryLoadMazeFromUrl(true)) {
+    returnToBuild();
+    updateUndoRedoButtons();
+  }
+});
 
 updateUndoRedoButtons();
 updateHUD();

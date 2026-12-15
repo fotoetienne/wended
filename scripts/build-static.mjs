@@ -16,6 +16,7 @@ const TS_FILES = [
   'src/sim/ai.ts',
   'src/sim/levels.ts',
   'src/bench/layouts.ts',
+  'src/ui/share.ts',
   'src/ui/storage.ts',
   'src/ui/renderer.ts',
   'src/ui/main.ts',
