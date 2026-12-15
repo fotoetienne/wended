@@ -13,7 +13,7 @@ import {
   renderBoard,
   squareToPixelCenter,
 } from './renderer.ts';
-import type { VisualEffect } from './renderer.ts';
+import type { BoardTheme, VisualEffect } from './renderer.ts';
 import {
   loadLevelProgress,
   loadMazeLocal,
@@ -49,6 +49,21 @@ let inspectedAgentId: number | null = null;
 let showEnemyMap = false;
 let effects: VisualEffect[] = [];
 let levelProgress: LevelProgressMap = loadLevelProgress();
+
+const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+let currentTheme: BoardTheme = darkMediaQuery.matches ? 'dark' : 'light';
+darkMediaQuery.addEventListener('change', (ev) => {
+  currentTheme = ev.matches ? 'dark' : 'light';
+});
+
+// Register offline PWA service worker (gracefully ignored if unsupported or non-secure origin)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Service workers require HTTPS or localhost; silently skip on plain HTTP LAN
+    });
+  });
+}
 
 // DOM elements
 const canvas = document.getElementById('board') as HTMLCanvasElement;
@@ -876,6 +891,7 @@ function frame(now: number): void {
 
   renderBoard(ctx, canvas, {
     mode,
+    theme: currentTheme,
     params: getParams(),
     maze,
     enemyBasePos: currentLevel.enemyBasePos,

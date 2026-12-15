@@ -1,0 +1,19 @@
+{
+  "name": "wended",
+  "short_name": "wended",
+  "description": "The art of outmaneuvering. Minimalist autonomous labyrinth strategy game.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#080a0b",
+  "theme_color": "#080a0b",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

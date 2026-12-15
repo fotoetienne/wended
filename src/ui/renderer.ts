@@ -36,8 +36,114 @@ export type VisualEffect =
       durationMs: number;
     };
 
+export type BoardTheme = 'dark' | 'light';
+
+interface BoardPalette {
+  bg: string;
+  buildBg: string;
+  buildBorder: string;
+  buildTick: string;
+  gridBuild: string;
+  gridBattle: string;
+  wall: string;
+  wallDamaged: string;
+  wallShadow: string;
+  gate: string;
+  gateDamaged: string;
+  gatePost: string;
+  gateOpenGlow: string;
+  destroyed: string;
+  homeFill: string;
+  homeStroke: string;
+  homeRoof: string;
+  homeText: string;
+  enemyBaseFill: string;
+  enemyBaseStroke: string;
+  enemyBaseDiamond: string;
+  enemyBaseGlow: string;
+  friendlyFill: string;
+  friendlyRetreat: string;
+  friendlyStroke: string;
+  enemyFill: string;
+  enemyStroke: string;
+  trapArmed: string;
+  trapIdle: string;
+  inspectedRing: string;
+  agentShadow: string;
+}
+
+const PALETTES: Record<BoardTheme, BoardPalette> = {
+  dark: {
+    bg: '#0b0f11',
+    buildBg: '#13191c',
+    buildBorder: 'rgba(116, 154, 133, 0.34)',
+    buildTick: 'rgba(116, 154, 133, 0.7)',
+    gridBuild: 'rgba(116, 154, 133, 0.14)',
+    gridBattle: 'rgba(116, 154, 133, 0.06)',
+    wall: '#749a85',
+    wallDamaged: '#486154',
+    wallShadow: 'rgba(0, 0, 0, 0.45)',
+    gate: '#c4955e',
+    gateDamaged: '#8f693e',
+    gatePost: '#e2b882',
+    gateOpenGlow: 'rgba(196, 149, 94, 0.38)',
+    destroyed: 'rgba(116, 154, 133, 0.22)',
+    homeFill: '#244535',
+    homeStroke: '#8ad4b0',
+    homeRoof: '#dfc085',
+    homeText: '#edf2ef',
+    enemyBaseFill: '#471c1a',
+    enemyBaseStroke: '#d95f54',
+    enemyBaseDiamond: '#f08a7e',
+    enemyBaseGlow: 'rgba(217, 95, 84, 0.28)',
+    friendlyFill: '#8ad4b0',
+    friendlyRetreat: '#5e9079',
+    friendlyStroke: '#173024',
+    enemyFill: '#d95f54',
+    enemyStroke: '#471513',
+    trapArmed: '#d95f54',
+    trapIdle: '#53605b',
+    inspectedRing: '#edf2ef',
+    agentShadow: 'rgba(0, 0, 0, 0.35)',
+  },
+  light: {
+    bg: '#f2eee4',
+    buildBg: '#e7e1d3',
+    buildBorder: 'rgba(77, 120, 98, 0.38)',
+    buildTick: 'rgba(77, 120, 98, 0.75)',
+    gridBuild: 'rgba(110, 108, 98, 0.24)',
+    gridBattle: 'rgba(110, 108, 98, 0.12)',
+    wall: '#2f3a35',
+    wallDamaged: '#5a635e',
+    wallShadow: 'rgba(20, 24, 22, 0.16)',
+    gate: '#b67b3c',
+    gateDamaged: '#8d5b28',
+    gatePost: '#734b22',
+    gateOpenGlow: 'rgba(196, 149, 94, 0.36)',
+    destroyed: 'rgba(100, 98, 90, 0.28)',
+    homeFill: '#4c7a6b',
+    homeStroke: '#2b4a40',
+    homeRoof: '#f5d896',
+    homeText: '#ffffff',
+    enemyBaseFill: '#7e3330',
+    enemyBaseStroke: '#4f1e1c',
+    enemyBaseDiamond: '#e09b8d',
+    enemyBaseGlow: 'rgba(181, 69, 61, 0.18)',
+    friendlyFill: '#2f6f7e',
+    friendlyRetreat: '#6699a5',
+    friendlyStroke: '#1b444e',
+    enemyFill: '#b5453d',
+    enemyStroke: '#6c221d',
+    trapArmed: '#a0473a',
+    trapIdle: '#8d8578',
+    inspectedRing: '#1f2328',
+    agentShadow: 'rgba(0, 0, 0, 0.16)',
+  },
+};
+
 export interface RenderOptions {
   mode: 'build' | 'battle';
+  theme?: BoardTheme;
   params: SimParams;
   maze: MazeConfig;
   enemyBasePos: Coord;
@@ -77,30 +183,31 @@ export function renderBoard(
   const W = canvas.width;
   const H = canvas.height;
   const { params, maze, sim, mode, subTickAlpha } = opts;
+  const pal = PALETTES[opts.theme ?? 'dark'];
   const cell = getCellSize(W, params.boardWidth);
 
   ctx.clearRect(0, 0, W, H);
 
-  // 1. Background (obsidian open territory)
-  ctx.fillStyle = '#0b0f11';
+  // 1. Background (open territory)
+  ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, W, H);
 
-  // 2. Buildable area (elevated matte slate with architectural sage hairline)
+  // 2. Buildable area (with architectural sage hairline & corner ticks)
   const ba = params.buildArea;
   const baX = PAD + ba.x * cell;
   const baY = PAD + ba.y * cell;
   const baW = ba.width * cell;
   const baH = ba.height * cell;
-  ctx.fillStyle = '#13191c';
+  ctx.fillStyle = pal.buildBg;
   ctx.fillRect(baX, baY, baW, baH);
 
-  ctx.strokeStyle = 'rgba(116, 154, 133, 0.34)';
+  ctx.strokeStyle = pal.buildBorder;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(baX, baY, baW, baH);
 
   // Subtle corner registration ticks on buildable area
   const tickLen = Math.max(6, cell * 0.24);
-  ctx.strokeStyle = 'rgba(116, 154, 133, 0.7)';
+  ctx.strokeStyle = pal.buildTick;
   ctx.lineWidth = 2;
   ctx.beginPath();
   // TL
@@ -122,7 +229,7 @@ export function renderBoard(
   ctx.stroke();
 
   // 3. Subtle architectural grid lines
-  ctx.strokeStyle = mode === 'build' ? 'rgba(116, 154, 133, 0.14)' : 'rgba(116, 154, 133, 0.06)';
+  ctx.strokeStyle = mode === 'build' ? pal.gridBuild : pal.gridBattle;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 0; x <= params.boardWidth; x++) {
@@ -145,7 +252,7 @@ export function renderBoard(
   // 4b. Traps (square-based floor structures)
   if (mode === 'battle' && sim) {
     for (const trap of Object.values(sim.traps)) {
-      drawTrap(ctx, trap, cell, sim.tick, params);
+      drawTrap(ctx, trap, cell, sim.tick, params, pal);
     }
   } else {
     for (const tp of maze.traps ?? []) {
@@ -156,21 +263,21 @@ export function renderBoard(
         lastTriggeredTick: null,
         triggerCount: 0,
       };
-      drawTrap(ctx, dummyTrap, cell, 0, params);
+      drawTrap(ctx, dummyTrap, cell, 0, params, pal);
     }
   }
 
   // 5. Bases (Home & Enemy Base)
-  drawHome(ctx, maze.homePos, cell, sim, opts.nowMs ?? 0);
-  drawEnemyBase(ctx, opts.enemyBasePos, cell, sim);
+  drawHome(ctx, maze.homePos, cell, sim, opts.nowMs ?? 0, pal);
+  drawEnemyBase(ctx, opts.enemyBasePos, cell, sim, pal);
 
   // 6. Walls & Gates
   if (mode === 'battle' && sim) {
     for (const edge of Object.values(sim.edges)) {
       if (edge.kind === 'wall' || edge.kind === 'gate') {
-        drawEdge(ctx, edge, cell, sim.tick, subTickAlpha, params);
+        drawEdge(ctx, edge, cell, sim.tick, subTickAlpha, params, pal);
       } else if (edge.kind === 'destroyed') {
-        drawDestroyedEdge(ctx, edge, cell);
+        drawDestroyedEdge(ctx, edge, cell, pal);
       }
     }
   } else {
@@ -190,7 +297,7 @@ export function renderBoard(
         gateClosing: false,
         activeCrossings: 0,
       };
-      drawEdge(ctx, dummy, cell, 0, 0, params);
+      drawEdge(ctx, dummy, cell, 0, 0, params, pal);
     }
   }
 
@@ -199,10 +306,7 @@ export function renderBoard(
     if ((opts.selectedTool === 'home' || opts.selectedTool === 'trap') && opts.hoverSquare) {
       const { px, py } = squareToPixelCenter(opts.hoverSquare, cell);
       ctx.save();
-      ctx.strokeStyle =
-        opts.selectedTool === 'home'
-          ? 'rgba(138, 212, 176, 0.85)'
-          : 'rgba(217, 95, 84, 0.85)';
+      ctx.strokeStyle = opts.selectedTool === 'home' ? pal.homeStroke : pal.trapArmed;
       ctx.lineWidth = 2.2;
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(px - cell * 0.42, py - cell * 0.42, cell * 0.84, cell * 0.84);
@@ -217,7 +321,7 @@ export function renderBoard(
     for (const agent of sim.agents) {
       if (!agent.alive) continue;
       if (agent.location === 'home' && !agent.move) continue;
-      drawAgent(ctx, agent, sim, cell, subTickAlpha, agent.id === opts.inspectedAgentId);
+      drawAgent(ctx, agent, sim, cell, subTickAlpha, agent.id === opts.inspectedAgentId, pal);
     }
   }
 
@@ -270,7 +374,8 @@ function drawTrap(
   trap: Trap,
   cell: number,
   tick: number,
-  params: SimParams
+  params: SimParams,
+  pal: BoardPalette
 ): void {
   const { px, py } = squareToPixelCenter(trap.pos, cell);
   const r = cell * 0.29;
@@ -287,9 +392,9 @@ function drawTrap(
     ctx.fill();
   }
 
-  // Recessed dark floor plate
+  // Recessed floor plate
   ctx.fillStyle = armed ? 'rgba(217, 95, 84, 0.14)' : 'rgba(139, 154, 147, 0.08)';
-  ctx.strokeStyle = armed ? '#d95f54' : '#53605b';
+  ctx.strokeStyle = armed ? pal.trapArmed : pal.trapIdle;
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(px, py - r);
@@ -302,7 +407,7 @@ function drawTrap(
 
   // Inner crosshairs (shows armed jaws)
   if (armed) {
-    ctx.strokeStyle = '#d95f54';
+    ctx.strokeStyle = pal.trapArmed;
     ctx.lineWidth = 1.6;
     const ir = r * 0.46;
     ctx.beginPath();
@@ -315,7 +420,7 @@ function drawTrap(
     // Cooldown reset arc
     const remaining = Math.max(0, trap.readyTick - tick);
     const prog = 1 - Math.min(1, remaining / params.trapCooldown);
-    ctx.strokeStyle = 'rgba(217, 95, 84, 0.72)';
+    ctx.strokeStyle = pal.trapArmed;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(px, py, r * 0.62, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
@@ -330,7 +435,8 @@ function drawHome(
   pos: Coord,
   cell: number,
   sim: Simulation | null,
-  nowMs: number
+  nowMs: number,
+  pal: BoardPalette
 ): void {
   const { px, py } = squareToPixelCenter(pos, cell);
   const r = cell * 0.42;
@@ -357,8 +463,8 @@ function drawHome(
   }
 
   // Sanctuary body
-  ctx.fillStyle = '#244535';
-  ctx.strokeStyle = '#8ad4b0';
+  ctx.fillStyle = pal.homeFill;
+  ctx.strokeStyle = pal.homeStroke;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(px - r, py - r, r * 2, r * 2, 6);
@@ -366,7 +472,7 @@ function drawHome(
   ctx.stroke();
 
   // Warm brass roof accent
-  ctx.fillStyle = '#dfc085';
+  ctx.fillStyle = pal.homeRoof;
   ctx.beginPath();
   ctx.moveTo(px, py - r * 0.56);
   ctx.lineTo(px + r * 0.52, py + r * 0.04);
@@ -375,7 +481,7 @@ function drawHome(
   ctx.fill();
 
   // Compact occupancy badge
-  ctx.fillStyle = '#edf2ef';
+  ctx.fillStyle = pal.homeText;
   ctx.font = `600 ${Math.round(cell * 0.3)}px -apple-system, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -384,7 +490,7 @@ function drawHome(
   // Capture progress ring if enemy is capturing home
   if (sim && sim.home.occupiedByHostileId !== null) {
     const frac = sim.home.captureTicks / sim.params.baseCaptureDuration;
-    drawCaptureRing(ctx, px, py, cell * 0.48, frac, '#d95f54', sim.home.contested);
+    drawCaptureRing(ctx, px, py, cell * 0.48, frac, pal.enemyFill, sim.home.contested);
   }
   ctx.restore();
 }
@@ -393,7 +499,8 @@ function drawEnemyBase(
   ctx: CanvasRenderingContext2D,
   pos: Coord,
   cell: number,
-  sim: Simulation | null
+  sim: Simulation | null,
+  pal: BoardPalette
 ): void {
   const { px, py } = squareToPixelCenter(pos, cell);
   const r = cell * 0.42;
@@ -401,15 +508,15 @@ function drawEnemyBase(
   ctx.save();
   // Subtle crimson ambient glow
   const grad = ctx.createRadialGradient(px, py, r * 0.2, px, py, r * 1.45);
-  grad.addColorStop(0, 'rgba(217, 95, 84, 0.28)');
+  grad.addColorStop(0, pal.enemyBaseGlow);
   grad.addColorStop(1, 'rgba(217, 95, 84, 0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(px, py, r * 1.45, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#471c1a';
-  ctx.strokeStyle = '#d95f54';
+  ctx.fillStyle = pal.enemyBaseFill;
+  ctx.strokeStyle = pal.enemyBaseStroke;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(px - r, py - r, r * 2, r * 2, 5);
@@ -417,7 +524,7 @@ function drawEnemyBase(
   ctx.stroke();
 
   // Inner diamond emblem
-  ctx.fillStyle = '#f08a7e';
+  ctx.fillStyle = pal.enemyBaseDiamond;
   ctx.beginPath();
   ctx.moveTo(px, py - r * 0.46);
   ctx.lineTo(px + r * 0.46, py);
@@ -433,7 +540,7 @@ function drawEnemyBase(
         ? sim.params.firstEnemySpawnTick
         : sim.params.enemyProductionInterval;
     const prog = Math.min(1, sim.enemyBase.spawnProgressTicks / Math.max(1, interval));
-    ctx.strokeStyle = 'rgba(240, 138, 126, 0.78)';
+    ctx.strokeStyle = pal.enemyBaseDiamond;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(px, py, r * 0.78, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
@@ -443,7 +550,7 @@ function drawEnemyBase(
   // Capture progress ring if friendly is capturing enemy base
   if (sim && sim.enemyBase.occupiedByHostileId !== null) {
     const frac = sim.enemyBase.captureTicks / sim.params.baseCaptureDuration;
-    drawCaptureRing(ctx, px, py, cell * 0.48, frac, '#8ad4b0', sim.enemyBase.contested);
+    drawCaptureRing(ctx, px, py, cell * 0.48, frac, pal.friendlyFill, sim.enemyBase.contested);
   }
   ctx.restore();
 }
@@ -493,7 +600,8 @@ function drawEdge(
   cell: number,
   tick: number,
   subTickAlpha: number,
-  params: SimParams
+  params: SimParams,
+  pal: BoardPalette
 ): void {
   const [x1, y1, x2, y2] = edgeSegmentPixels(edge, cell);
   const dmgRatio = edge.maxDurability > 0 ? edge.durability / edge.maxDurability : 1;
@@ -502,16 +610,14 @@ function drawEdge(
   ctx.lineCap = 'round';
 
   if (edge.kind === 'wall') {
-    // Deep recessed shadow
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.strokeStyle = pal.wallShadow;
     ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.moveTo(x1, y1 + 1.5);
     ctx.lineTo(x2, y2 + 1.5);
     ctx.stroke();
 
-    // Signature sage architectural wall (dims/cracks as damaged)
-    ctx.strokeStyle = dmgRatio < 0.5 ? '#486154' : '#749a85';
+    ctx.strokeStyle = dmgRatio < 0.5 ? pal.wallDamaged : pal.wall;
     ctx.lineWidth = 5.6;
     if (dmgRatio < 0.75) {
       ctx.setLineDash([cell * 0.35, cell * (0.22 * (1 - dmgRatio))]);
@@ -529,14 +635,12 @@ function drawEdge(
       openAmount = 1 - Math.min(1, remaining / Math.max(1, params.gateOpenDuration));
     }
 
-    // Draw two sliding/retracting gate leaves from the corners
     const leafFrac = 0.5 * (1 - openAmount * 0.72);
     const dx = x2 - x1;
     const dy = y2 - y1;
 
-    // Warm brass passage glow when open
     if (openAmount > 0.2) {
-      ctx.strokeStyle = 'rgba(196, 149, 94, 0.38)';
+      ctx.strokeStyle = pal.gateOpenGlow;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -544,7 +648,7 @@ function drawEdge(
       ctx.stroke();
     }
 
-    ctx.strokeStyle = dmgRatio < 0.5 ? '#8f693e' : '#c4955e';
+    ctx.strokeStyle = dmgRatio < 0.5 ? pal.gateDamaged : pal.gate;
     ctx.lineWidth = 4.8;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -553,8 +657,7 @@ function drawEdge(
     ctx.lineTo(x2 - dx * leafFrac, y2 - dy * leafFrac);
     ctx.stroke();
 
-    // Luminous brass corner posts
-    ctx.fillStyle = '#e2b882';
+    ctx.fillStyle = pal.gatePost;
     ctx.beginPath();
     ctx.arc(x1, y1, 2.6, 0, Math.PI * 2);
     ctx.arc(x2, y2, 2.6, 0, Math.PI * 2);
@@ -567,11 +670,12 @@ function drawEdge(
 function drawDestroyedEdge(
   ctx: CanvasRenderingContext2D,
   edge: Edge,
-  cell: number
+  cell: number,
+  pal: BoardPalette
 ): void {
   const [x1, y1, x2, y2] = edgeSegmentPixels(edge, cell);
   ctx.save();
-  ctx.strokeStyle = 'rgba(116, 154, 133, 0.22)';
+  ctx.strokeStyle = pal.destroyed;
   ctx.lineWidth = 2;
   ctx.setLineDash([3, 5]);
   ctx.beginPath();
@@ -633,7 +737,8 @@ function drawAgent(
   sim: Simulation,
   cell: number,
   subTickAlpha: number,
-  inspected: boolean
+  inspected: boolean,
+  pal: BoardPalette
 ): void {
   const { px, py } = getAgentRenderPosition(agent, sim, cell, subTickAlpha);
   const r = cell * 0.28;
@@ -642,7 +747,7 @@ function drawAgent(
 
   // Inspected selection ring
   if (inspected) {
-    ctx.strokeStyle = '#edf2ef';
+    ctx.strokeStyle = pal.inspectedRing;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(px, py, r + 5, 0, Math.PI * 2);
@@ -650,30 +755,27 @@ function drawAgent(
   }
 
   // Soft shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.fillStyle = pal.agentShadow;
   ctx.beginPath();
   ctx.arc(px + 1, py + 2, r, 0, Math.PI * 2);
   ctx.fill();
 
   if (agent.faction === 'friendly') {
-    // Luminous celadon circle for friendly agents
-    ctx.fillStyle = agent.retreating ? '#5e9079' : '#8ad4b0';
-    ctx.strokeStyle = '#173024';
+    ctx.fillStyle = agent.retreating ? pal.friendlyRetreat : pal.friendlyFill;
+    ctx.strokeStyle = pal.friendlyStroke;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Subtle inner highlight
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.beginPath();
     ctx.arc(px - r * 0.26, py - r * 0.26, r * 0.24, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Sharp crimson-coral diamond for enemy agents (distinct shape + color!)
-    ctx.fillStyle = '#d95f54';
-    ctx.strokeStyle = '#471513';
+    ctx.fillStyle = pal.enemyFill;
+    ctx.strokeStyle = pal.enemyStroke;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(px, py - r * 1.15);
