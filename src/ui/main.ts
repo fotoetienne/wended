@@ -117,7 +117,7 @@ function updateHUD(): void {
   const used = getAllowanceUsed();
   const overAllowance = used > params.constructionAllowance;
   allowanceVal.textContent = `${used} / ${params.constructionAllowance}`;
-  allowanceVal.style.color = overAllowance ? '#b5453d' : '';
+  allowanceVal.style.color = overAllowance ? '#d95f54' : '';
   btnStart.disabled = overAllowance;
   btnStart.textContent = overAllowance
     ? `Over Allowance (${used} / ${params.constructionAllowance})`
@@ -261,7 +261,7 @@ function drainSimEventsToEffects(activeSim: Simulation, nowMs: number): void {
         const b = squareToPixelCenter(target.location, cell);
         const mx = (a.px + b.px) / 2;
         const my = (a.py + b.py) / 2;
-        const color = attacker.faction === 'friendly' ? '#2f6f7e' : '#b5453d';
+        const color = attacker.faction === 'friendly' ? '#8ad4b0' : '#d95f54';
         effects.push({
           kind: 'slash',
           x1: a.px + (b.px - a.px) * 0.35,
@@ -288,7 +288,7 @@ function drainSimEventsToEffects(activeSim: Simulation, nowMs: number): void {
       const loc = ev.data.location as Coord | 'home';
       if (loc && loc !== 'home') {
         const { px, py } = squareToPixelCenter(loc, cell);
-        const color = ev.data.faction === 'friendly' ? '#2f6f7e' : '#b5453d';
+        const color = ev.data.faction === 'friendly' ? '#8ad4b0' : '#d95f54';
         effects.push({
           kind: 'ring',
           px,
@@ -309,7 +309,7 @@ function drainSimEventsToEffects(activeSim: Simulation, nowMs: number): void {
         const my = (y1 + y2) / 2;
         const isDestroyed = ev.type === 'structure_destroyed';
         const isWall = isDestroyed ? ev.data.wasKind === 'wall' : edge.kind === 'wall';
-        const color = isWall ? '#454a4f' : '#b67b3c';
+        const color = isWall ? '#749a85' : '#c4955e';
         const count = isDestroyed ? 9 : 3;
         for (let i = 0; i < count; i++) {
           const angle = ((ev.tick * 7 + i * 2.17) % 6.283) + (i * Math.PI * 2) / count;
@@ -350,7 +350,7 @@ function drainSimEventsToEffects(activeSim: Simulation, nowMs: number): void {
           py,
           startR: cell * 0.14,
           endR: cell * 0.54,
-          color: '#b5453d',
+          color: '#d95f54',
           lineWidth: 2.8,
           startMs: nowMs,
           durationMs: 320,
@@ -416,7 +416,7 @@ function applyBuildToolAt(
     }
     maze.homePos = { ...square };
     saveMazeLocal(maze);
-    spawnPlacementFeedback(square, null, '#4c7a6b');
+    spawnPlacementFeedback(square, null, '#8ad4b0');
     updateHUD();
     return;
   }
@@ -434,7 +434,7 @@ function applyBuildToolAt(
     }
     maze.traps = [...traps, { ...square }];
     saveMazeLocal(maze);
-    spawnPlacementFeedback(square, null, '#a0473a');
+    spawnPlacementFeedback(square, null, '#d95f54');
     updateHUD();
     return;
   }
@@ -514,7 +514,7 @@ function applyBuildToolAt(
     }
     maze.edges[existingIdx] = { ...edge, kind: desiredKind };
     saveMazeLocal(maze);
-    spawnPlacementFeedback(null, edge, desiredKind === 'wall' ? '#2e3338' : '#b67b3c');
+    spawnPlacementFeedback(null, edge, desiredKind === 'wall' ? '#749a85' : '#c4955e');
     updateHUD();
     return;
   }
@@ -582,15 +582,15 @@ function showResultOverlay(): void {
     levelProgress = progress;
     renderLevelOptions();
     resultTitle.textContent = isNewBest ? 'Victory · New Best!' : 'Victory';
-    resultTitle.style.color = '#2f6f7e';
+    resultTitle.style.color = '#8ad4b0';
     resultSubtitle.textContent = 'Your agents captured the enemy base.';
   } else if (sim.outcome === 'draw') {
     resultTitle.textContent = 'Draw';
-    resultTitle.style.color = '#b67b3c';
+    resultTitle.style.color = '#c4955e';
     resultSubtitle.textContent = 'Both bases fell on the same moment.';
   } else {
     resultTitle.textContent = 'Defeat';
-    resultTitle.style.color = '#b5453d';
+    resultTitle.style.color = '#d95f54';
     resultSubtitle.textContent =
       sim.defeatReason === 'home_captured'
         ? 'The enemy captured your home.'

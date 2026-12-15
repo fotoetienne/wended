@@ -479,10 +479,10 @@ describe('Milestone 5: Additional Intelligence & Information Erosion', () => {
     );
   });
 
-  it('Section 17: 10-level progression ladder is complete and runs cleanly', () => {
-    assert.equal(PROGRESSION_LEVELS.length, 10);
+  it('Section 17: progression ladder is complete and runs cleanly', () => {
+    assert.equal(PROGRESSION_LEVELS.length, 12);
     const ids = new Set(PROGRESSION_LEVELS.map((l) => l.id));
-    assert.equal(ids.size, 10);
+    assert.equal(ids.size, 12);
 
     // Level 9 uses a different enemy approach direction
     const level9 = getLevelById('level-9')!;
