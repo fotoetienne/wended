@@ -157,6 +157,7 @@ export interface RenderOptions {
   showEnemyMap: boolean;
   effects?: VisualEffect[];
   nowMs?: number;
+  camera?: { zoom: number; panX: number; panY: number };
 }
 
 const PAD = 18;
@@ -187,6 +188,11 @@ export function renderBoard(
   const cell = getCellSize(W, params.boardWidth);
 
   ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (opts.camera && (opts.camera.zoom !== 1 || opts.camera.panX !== 0 || opts.camera.panY !== 0)) {
+    ctx.translate(opts.camera.panX, opts.camera.panY);
+    ctx.scale(opts.camera.zoom, opts.camera.zoom);
+  }
 
   // 1. Background (open territory)
   ctx.fillStyle = pal.bg;
@@ -329,6 +335,8 @@ export function renderBoard(
   if (opts.effects && opts.effects.length > 0) {
     drawVisualEffects(ctx, opts.effects, opts.nowMs ?? performance.now());
   }
+
+  ctx.restore();
 }
 
 function drawEnemyDiscoveredOverlay(

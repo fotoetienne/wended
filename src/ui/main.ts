@@ -50,6 +50,23 @@ let showEnemyMap = false;
 let effects: VisualEffect[] = [];
 let levelProgress: LevelProgressMap = loadLevelProgress();
 
+// Canvas-only camera state (pinch-to-zoom + two-finger pan)
+let viewZoom = 1;
+let viewPanX = 0;
+let viewPanY = 0;
+const activePointers = new Map<number, { px: number; py: number }>();
+let isPinching = false;
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+let pinchBoardMidX = 0;
+let pinchBoardMidY = 0;
+let battlePanPointerId: number | null = null;
+let battlePanMoved = false;
+let battlePanStartPx = 0;
+let battlePanStartPy = 0;
+let battlePanOriginX = 0;
+let battlePanOriginY = 0;
+
 const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 let currentTheme: BoardTheme = darkMediaQuery.matches ? 'dark' : 'light';
 darkMediaQuery.addEventListener('change', (ev) => {
@@ -100,6 +117,35 @@ const statEnemies = document.getElementById('stat-enemies')!;
 const btnResultRetry = document.getElementById('btn-result-retry') as HTMLButtonElement;
 const btnResultEdit = document.getElementById('btn-result-edit') as HTMLButtonElement;
 const btnResultNext = document.getElementById('btn-result-next') as HTMLButtonElement;
+const btnResetZoom = document.getElementById('btn-reset-zoom') as HTMLButtonElement;
+
+function clampCamera(): void {
+  viewZoom = Math.max(1, Math.min(3, viewZoom));
+  if (viewZoom <= 1.005) {
+    viewZoom = 1;
+    viewPanX = 0;
+    viewPanY = 0;
+  } else {
+    const minPanX = canvas.width * (1 - viewZoom);
+    const minPanY = canvas.height * (1 - viewZoom);
+    viewPanX = Math.max(minPanX, Math.min(0, viewPanX));
+    viewPanY = Math.max(minPanY, Math.min(0, viewPanY));
+  }
+  const zoomed = viewZoom > 1.02;
+  btnResetZoom.classList.toggle('hidden', !zoomed);
+  if (zoomed) {
+    btnResetZoom.textContent = `${viewZoom.toFixed(1)}× · Reset`;
+  }
+}
+
+function resetCamera(): void {
+  viewZoom = 1;
+  viewPanX = 0;
+  viewPanY = 0;
+  clampCamera();
+}
+
+btnResetZoom.addEventListener('click', () => resetCamera());
 
 function getParams() {
   return { ...DEFAULT_SIM_PARAMS, ...currentLevel.params };
@@ -762,8 +808,8 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Pointer interaction on canvas (supports mouse + touch)
-function getCanvasCoords(ev: PointerEvent): { px: number; py: number } {
+// Pointer interaction on canvas (supports mouse + multi-touch pinch-zoom & pan)
+function getRawCanvasCoords(ev: { clientX: number; clientY: number }): { px: number; py: number } {
   const rect = canvas.getBoundingClientRect();
   const scaleX = canvas.width / rect.width;
   const scaleY = canvas.height / rect.height;
@@ -773,11 +819,70 @@ function getCanvasCoords(ev: PointerEvent): { px: number; py: number } {
   };
 }
 
+function rawToBoardCoords(raw: { px: number; py: number }): { px: number; py: number } {
+  return {
+    px: (raw.px - viewPanX) / viewZoom,
+    py: (raw.py - viewPanY) / viewZoom,
+  };
+}
+
+function startPinchFromPointers(): void {
+  const pts = Array.from(activePointers.values());
+  if (pts.length < 2) return;
+  const [a, b] = pts;
+  const midX = (a.px + b.px) / 2;
+  const midY = (a.py + b.py) / 2;
+  pinchStartDist = Math.max(12, Math.hypot(b.px - a.px, b.py - a.py));
+  pinchStartZoom = viewZoom;
+  pinchBoardMidX = (midX - viewPanX) / viewZoom;
+  pinchBoardMidY = (midY - viewPanY) / viewZoom;
+  isPinching = true;
+  isPointerDown = false;
+  lastPointerPx = null;
+  lastPointerPy = null;
+  battlePanPointerId = null;
+  hoverEdge = null;
+  hoverSquare = null;
+}
+
+function inspectAgentAtBoard(px: number, py: number, isTouch: boolean): void {
+  if (!sim) return;
+  const cell = getCellSize(canvas.width, sim.params.boardWidth);
+  const alpha = Math.min(1, accumulatorMs / sim.params.tickMs);
+  let bestId: number | null = null;
+  let bestDist = (isTouch ? 32 : 26) / viewZoom;
+  for (const a of sim.agents) {
+    if (!a.alive) continue;
+    if (a.location === 'home' && !a.move) continue;
+    const pos = getAgentRenderPosition(a, sim, cell, alpha);
+    const d = Math.hypot(pos.px - px, pos.py - py);
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = a.id;
+    }
+  }
+  inspectedAgentId = bestId;
+  updateInspector();
+}
+
 canvas.addEventListener('pointerdown', (ev) => {
-  const { px, py } = getCanvasCoords(ev);
+  const raw = getRawCanvasCoords(ev);
+  activePointers.set(ev.pointerId, raw);
+  try {
+    canvas.setPointerCapture(ev.pointerId);
+  } catch {
+    // Ignore if capture fails
+  }
+
+  // Two-finger pinch/pan takes over immediately
+  if (activePointers.size >= 2) {
+    startPinchFromPointers();
+    return;
+  }
+
+  const { px, py } = rawToBoardCoords(raw);
   const tol = ev.pointerType === 'touch' ? 0.38 : 0.34;
   if (mode === 'build') {
-    canvas.setPointerCapture(ev.pointerId);
     isPointerDown = true;
     pointerChangedMaze = false;
     lastPointerPx = px;
@@ -787,29 +892,51 @@ canvas.addEventListener('pointerdown', (ev) => {
     hoverSquare = hit.square;
     applyBuildToolAt(hit.square, hit.edge);
   } else if (mode === 'battle' && sim) {
-    // Inspect nearest agent within 28px (generous for touch)
-    const cell = getCellSize(canvas.width, sim.params.boardWidth);
-    const alpha = Math.min(1, accumulatorMs / sim.params.tickMs);
-    let bestId: number | null = null;
-    let bestDist = ev.pointerType === 'touch' ? 32 : 26;
-    for (const a of sim.agents) {
-      if (!a.alive) continue;
-      if (a.location === 'home' && !a.move) continue;
-      const pos = getAgentRenderPosition(a, sim, cell, alpha);
-      const d = Math.hypot(pos.px - px, pos.py - py);
-      if (d < bestDist) {
-        bestDist = d;
-        bestId = a.id;
-      }
+    if (viewZoom > 1.02) {
+      battlePanPointerId = ev.pointerId;
+      battlePanMoved = false;
+      battlePanStartPx = raw.px;
+      battlePanStartPy = raw.py;
+      battlePanOriginX = viewPanX;
+      battlePanOriginY = viewPanY;
+    } else {
+      inspectAgentAtBoard(px, py, ev.pointerType === 'touch');
     }
-    inspectedAgentId = bestId;
-    updateInspector();
   }
 });
 
 canvas.addEventListener('pointermove', (ev) => {
-  const { px, py } = getCanvasCoords(ev);
+  const raw = getRawCanvasCoords(ev);
+  if (activePointers.has(ev.pointerId)) {
+    activePointers.set(ev.pointerId, raw);
+  }
+
+  if (isPinching && activePointers.size >= 2) {
+    const [a, b] = Array.from(activePointers.values());
+    const midX = (a.px + b.px) / 2;
+    const midY = (a.py + b.py) / 2;
+    const currDist = Math.max(12, Math.hypot(b.px - a.px, b.py - a.py));
+    viewZoom = Math.max(1, Math.min(3, pinchStartZoom * (currDist / pinchStartDist)));
+    viewPanX = midX - pinchBoardMidX * viewZoom;
+    viewPanY = midY - pinchBoardMidY * viewZoom;
+    clampCamera();
+    return;
+  }
+
+  if (mode === 'battle' && battlePanPointerId === ev.pointerId) {
+    const dx = raw.px - battlePanStartPx;
+    const dy = raw.py - battlePanStartPy;
+    if (Math.hypot(dx, dy) > 6) {
+      battlePanMoved = true;
+    }
+    viewPanX = battlePanOriginX + dx;
+    viewPanY = battlePanOriginY + dy;
+    clampCamera();
+    return;
+  }
+
   if (mode !== 'build') return;
+  const { px, py } = rawToBoardCoords(raw);
   const params = getParams();
   const tol = ev.pointerType === 'touch' ? 0.38 : 0.34;
   const hit = hitTestCanvas(px, py, canvas.width, params, tol);
@@ -835,19 +962,49 @@ canvas.addEventListener('pointermove', (ev) => {
   }
 });
 
-canvas.addEventListener('pointerup', () => {
-  isPointerDown = false;
-  pointerChangedMaze = false;
-  lastPointerPx = null;
-  lastPointerPy = null;
-});
+function handlePointerEnd(ev: PointerEvent): void {
+  const wasBattleTap =
+    mode === 'battle' && battlePanPointerId === ev.pointerId && !battlePanMoved && !isPinching;
+  if (wasBattleTap) {
+    const board = rawToBoardCoords(getRawCanvasCoords(ev));
+    inspectAgentAtBoard(board.px, board.py, ev.pointerType === 'touch');
+  }
 
-canvas.addEventListener('pointercancel', () => {
-  isPointerDown = false;
-  pointerChangedMaze = false;
-  lastPointerPx = null;
-  lastPointerPy = null;
-});
+  activePointers.delete(ev.pointerId);
+  if (battlePanPointerId === ev.pointerId) {
+    battlePanPointerId = null;
+    battlePanMoved = false;
+  }
+  if (activePointers.size < 2) {
+    isPinching = false;
+  }
+  if (activePointers.size === 0) {
+    isPointerDown = false;
+    pointerChangedMaze = false;
+    lastPointerPx = null;
+    lastPointerPy = null;
+  }
+}
+
+canvas.addEventListener('pointerup', handlePointerEnd);
+canvas.addEventListener('pointercancel', handlePointerEnd);
+
+// Desktop trackpad pinch / scroll-wheel zoom centered on cursor
+canvas.addEventListener(
+  'wheel',
+  (ev) => {
+    ev.preventDefault();
+    const raw = getRawCanvasCoords(ev);
+    const board = rawToBoardCoords(raw);
+    const factor = Math.exp(-ev.deltaY * 0.0025);
+    const nextZoom = Math.max(1, Math.min(3, viewZoom * factor));
+    viewZoom = nextZoom;
+    viewPanX = raw.px - board.px * viewZoom;
+    viewPanY = raw.py - board.py * viewZoom;
+    clampCamera();
+  },
+  { passive: false }
+);
 
 canvas.addEventListener('pointerleave', () => {
   hoverEdge = null;
@@ -904,6 +1061,7 @@ function frame(now: number): void {
     showEnemyMap,
     effects,
     nowMs: now,
+    camera: { zoom: viewZoom, panX: viewPanX, panY: viewPanY },
   });
 
   requestAnimationFrame(frame);
