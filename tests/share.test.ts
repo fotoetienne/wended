@@ -5,6 +5,7 @@ import {
   decodeSharedMaze,
   encodeSharedMaze,
   extractShareToken,
+  formatVictoryShareText,
 } from '../src/ui/share.ts';
 
 describe('Shareable Maze URLs', () => {
@@ -43,5 +44,22 @@ describe('Shareable Maze URLs', () => {
     assert.equal(decodeSharedMaze('not-valid-base64!!!'), null);
     assert.equal(decodeSharedMaze(Buffer.from('v2|7,10|level-1|1||').toString('base64url')), null);
     assert.equal(decodeSharedMaze(Buffer.from('v1|99,99|level-1|1||').toString('base64url')), null);
+  });
+
+  it('formats compact Wordle-style victory share summary', () => {
+    const text = formatVictoryShareText({
+      levelName: 'Level 12 — Blitzkrieg',
+      durationSec: 24.14,
+      survivors: 7,
+      friendlyCount: 8,
+      allowanceUsed: 18,
+      allowanceMax: 60,
+      enemyCasualties: 19,
+    });
+    assert.ok(text.includes('wended · Level 12 — Blitzkrieg'));
+    assert.ok(text.includes('🟢🟢🟢🟢🟢🟢🟢⚫ 7/8'));
+    assert.ok(text.includes('24.1s'));
+    assert.ok(text.includes('18/60 allowance'));
+    assert.ok(text.includes('19 defeated'));
   });
 });

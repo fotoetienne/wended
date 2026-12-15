@@ -150,3 +150,26 @@ export function buildShareUrl(originAndPath: string, payload: SharedMazePayload)
   const clean = originAndPath.split('#')[0].split('?')[0];
   return `${clean}#m=${encodeSharedMaze(payload)}`;
 }
+
+export interface VictoryShareSummary {
+  levelName: string;
+  durationSec: number;
+  survivors: number;
+  friendlyCount: number;
+  allowanceUsed: number;
+  allowanceMax: number;
+  enemyCasualties: number;
+}
+
+/**
+ * Formats a compact Wordle-style victory result card for sharing.
+ */
+export function formatVictoryShareText(summary: VictoryShareSummary): string {
+  const alive = Math.max(0, Math.min(summary.friendlyCount, summary.survivors));
+  const lost = Math.max(0, summary.friendlyCount - alive);
+  const pips = '🟢'.repeat(alive) + '⚫'.repeat(lost);
+  return [
+    `wended · ${summary.levelName}`,
+    `${pips} ${alive}/${summary.friendlyCount} · ${summary.durationSec.toFixed(1)}s · ${summary.allowanceUsed}/${summary.allowanceMax} allowance · ${summary.enemyCasualties} defeated`,
+  ].join('\n');
+}

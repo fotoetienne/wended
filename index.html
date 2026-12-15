@@ -8,6 +8,17 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="wended" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="wended — The art of outmaneuvering." />
+    <meta property="og:description" content="Design a labyrinth of walls, gates, and traps so 8 autonomous agents can outmaneuver a relentless enemy." />
+    <meta property="og:url" content="https://fotoetienne.github.io/wended/" />
+    <meta property="og:image" content="https://fotoetienne.github.io/wended/icons/og-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="wended — The art of outmaneuvering." />
+    <meta name="twitter:description" content="Design a labyrinth of walls, gates, and traps. The maze is the weapon." />
+    <meta name="twitter:image" content="https://fotoetienne.github.io/wended/icons/og-preview.png" />
     <title>wended — The art of outmaneuvering.</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png" />
@@ -41,6 +52,7 @@
           <div class="pill" id="pill-allowance">Allowance: <strong id="allowance-val">0 / 40</strong></div>
           <div class="pill hidden" id="pill-clock">0:00</div>
           <div class="pill hidden" id="pill-intent">Defend</div>
+          <button id="btn-help" class="pill pill-btn" title="How to play" aria-label="How to play">?</button>
         </div>
       </header>
 
@@ -162,6 +174,43 @@
           </section>
         </aside>
       </main>
+    </div>
+
+    <div id="onboarding-overlay" class="overlay modal-fixed hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+      <div class="result-card onboarding-card">
+        <svg class="brand-mark onboarding-mark" viewBox="0 0 96 42" aria-hidden="true">
+          <path
+            d="M8 8V34H28V8H48V34H68V8H88V34"
+            fill="none"
+            stroke="#749a85"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <circle cx="8" cy="8" r="4.6" fill="#c4955e" />
+          <circle cx="88" cy="34" r="4.6" fill="#749a85" />
+        </svg>
+        <h2 id="onboarding-title" class="onboarding-wordmark">wended</h2>
+        <p class="muted small-text" style="margin: 0 0 14px;">The art of outmaneuvering.</p>
+        <p id="onboarding-shared-note" class="shared-badge hidden">
+          Shared maze loaded — press Start Battle to watch it run, or tweak it yourself.
+        </p>
+        <ul class="onboarding-list">
+          <li>
+            <span class="ob-dot ob-sage"></span>
+            <span><strong>Design the maze:</strong> Draw walls, friendly-only gates, and choke-point traps.</span>
+          </li>
+          <li>
+            <span class="ob-dot ob-brass"></span>
+            <span><strong>Watch them fight:</strong> Your 8 agents defend, retreat into Home to heal, and counterattack autonomously.</span>
+          </li>
+          <li>
+            <span class="ob-dot ob-crimson"></span>
+            <span><strong>Capture the red base:</strong> Hold it for 5 seconds before continuous enemy waves take Home.</span>
+          </li>
+        </ul>
+        <button id="btn-onboarding-close" class="btn primary large">Start Building</button>
+      </div>
     </div>
 
     <script type="module" src="/src/ui/main.ts"></script>

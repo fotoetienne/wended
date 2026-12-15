@@ -18,10 +18,13 @@ import {
   buildShareUrl,
   decodeSharedMaze,
   extractShareToken,
+  formatVictoryShareText,
 } from './share.ts';
 import {
+  hasSeenOnboarding,
   loadLevelProgress,
   loadMazeLocal,
+  markOnboardingSeen,
   recordLevelVictory,
   saveMazeLocal,
 } from './storage.ts';
@@ -125,6 +128,10 @@ const btnResultEdit = document.getElementById('btn-result-edit') as HTMLButtonEl
 const btnResultShare = document.getElementById('btn-result-share') as HTMLButtonElement;
 const btnResultNext = document.getElementById('btn-result-next') as HTMLButtonElement;
 const btnResetZoom = document.getElementById('btn-reset-zoom') as HTMLButtonElement;
+const btnHelp = document.getElementById('btn-help') as HTMLButtonElement;
+const onboardingOverlay = document.getElementById('onboarding-overlay')!;
+const onboardingSharedNote = document.getElementById('onboarding-shared-note')!;
+const btnOnboardingClose = document.getElementById('btn-onboarding-close') as HTMLButtonElement;
 
 function clampCamera(): void {
   viewZoom = Math.max(1, Math.min(3, viewZoom));
@@ -678,16 +685,25 @@ function showResultOverlay(): void {
   btnResultShare.textContent = 'Share Maze';
 }
 
-async function shareCurrentMaze(triggerBtn: HTMLButtonElement, victoryDurationSec?: number): Promise<void> {
+async function shareCurrentMaze(triggerBtn: HTMLButtonElement, isVictory = false): Promise<void> {
   const url = buildShareUrl(window.location.origin + window.location.pathname, {
     maze,
     levelId: currentLevel.id,
     seed: battleSeed,
   });
+  const params = getParams();
   const text =
-    victoryDurationSec !== undefined
-      ? `I beat ${currentLevel.name} in ${victoryDurationSec.toFixed(1)}s on wended! Try my maze:`
-      : `Try my ${currentLevel.name} maze on wended:`;
+    isVictory && sim
+      ? formatVictoryShareText({
+          levelName: currentLevel.name,
+          durationSec: (sim.metrics.durationTicks * sim.params.tickMs) / 1000,
+          survivors: sim.metrics.friendlySurvivors,
+          friendlyCount: sim.params.friendlyCount,
+          allowanceUsed: getAllowanceUsed(),
+          allowanceMax: params.constructionAllowance,
+          enemyCasualties: sim.metrics.enemyCasualties,
+        })
+      : `wended · ${currentLevel.name} (${getAllowanceUsed()}/${params.constructionAllowance} allowance)`;
 
   // Prefer native mobile share sheet when available
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -701,13 +717,14 @@ async function shareCurrentMaze(triggerBtn: HTMLButtonElement, victoryDurationSe
     }
   }
 
-  // Fallback: copy shareable link to clipboard
+  // Fallback: copy Wordle-style result card + shareable link to clipboard
   const prevLabel = triggerBtn.textContent ?? 'Share';
+  const fullPayload = `${text}\n${url}`;
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(fullPayload);
     triggerBtn.textContent = 'Copied!';
   } catch {
-    window.prompt('Copy your maze link:', url);
+    window.prompt('Copy your maze link:', fullPayload);
     return;
   }
   window.setTimeout(() => {
@@ -820,8 +837,7 @@ btnShare.addEventListener('click', () => {
 });
 
 btnResultShare.addEventListener('click', () => {
-  const durSec = sim ? (sim.metrics.durationTicks * sim.params.tickMs) / 1000 : undefined;
-  void shareCurrentMaze(btnResultShare, durSec);
+  void shareCurrentMaze(btnResultShare, true);
 });
 
 btnClear.addEventListener('click', () => {
@@ -1143,7 +1159,27 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-tryLoadMazeFromUrl(false);
+function openOnboarding(fromSharedLink = false): void {
+  onboardingSharedNote.classList.toggle('hidden', !fromSharedLink);
+  btnOnboardingClose.textContent = fromSharedLink ? 'Got It' : 'Start Building';
+  onboardingOverlay.classList.remove('hidden');
+}
+
+function closeOnboarding(): void {
+  onboardingOverlay.classList.add('hidden');
+  markOnboardingSeen();
+}
+
+btnHelp.addEventListener('click', () => openOnboarding(false));
+btnOnboardingClose.addEventListener('click', () => closeOnboarding());
+onboardingOverlay.addEventListener('click', (ev) => {
+  if (ev.target === onboardingOverlay) closeOnboarding();
+});
+
+const loadedShared = tryLoadMazeFromUrl(false);
+if (!hasSeenOnboarding()) {
+  openOnboarding(loadedShared);
+}
 window.addEventListener('hashchange', () => {
   if (tryLoadMazeFromUrl(true)) {
     returnToBuild();

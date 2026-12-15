@@ -2,6 +2,7 @@ import type { MazeConfig } from '../sim/types.ts';
 
 const STORAGE_KEY = 'wended_saved_maze_v03';
 const PROGRESS_KEY = 'wended_level_progress_v03';
+const ONBOARDING_KEY = 'wended_onboarding_seen_v1';
 
 export interface LevelRecord {
   bestDurationSec: number;
@@ -72,4 +73,20 @@ export function recordLevelVictory(
     // Ignore storage quota / privacy errors
   }
   return { progress, isNewBest };
+}
+
+export function hasSeenOnboarding(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markOnboardingSeen(): void {
+  try {
+    localStorage.setItem(ONBOARDING_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
 }
