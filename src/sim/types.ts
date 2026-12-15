@@ -58,10 +58,42 @@ export interface ActiveMove {
   swapPartnerId: number | null;
 }
 
+export interface Trap {
+  id: string;
+  pos: Coord;
+  /** Tick at which the trap is armed and ready to trigger again */
+  readyTick: number;
+  /** Last tick this trap triggered */
+  lastTriggeredTick: number | null;
+  /** Total times triggered during this battle */
+  triggerCount: number;
+}
+
+export interface PerceivedHazardInfo {
+  lastSeenTick: number;
+  observedByAgentId?: number;
+}
+
 export interface PerceivedEdgeInfo {
   kind: EdgeKind;
   gateState?: GateState;
   lastSeenTick: number;
+  /** Observed durability ratio [0..1] for walls/gates */
+  durabilityRatio?: number;
+  /** Last tick an enemy attacked this edge (observed/shared) */
+  lastAttackedTick?: number;
+  /** Number of distinct ticks/events where this gate was observed open/opening */
+  gateActivityCount?: number;
+  /** Last tick this gate was observed open or opening */
+  lastOpenSeenTick?: number;
+  /** ID of the enemy agent that originally observed this edge state */
+  observedByAgentId?: number;
+}
+
+export interface FriendlyTrailEntry {
+  x: number;
+  y: number;
+  tick: number;
 }
 
 export interface PerceivedMap {
@@ -75,6 +107,10 @@ export interface PerceivedMap {
   knowsHomeExact: boolean;
   /** Last observed friendly positions: agentId -> { pos, tick } */
   seenFriendlies: Record<number, { x: number; y: number; tick: number }>;
+  /** Observed movement trails of friendly agents (strictly from real LOS observations) */
+  friendlyTrails: Record<number, FriendlyTrailEntry[]>;
+  /** Observed square hazards (e.g., triggered traps): square key "x,y" -> info */
+  hazards: Record<string, PerceivedHazardInfo>;
 }
 
 export interface Agent {
@@ -147,6 +183,10 @@ export interface SimParams {
   constructionAllowance: number;
   wallCost: number;
   gateCost: number;
+  trapCost: number;
+  trapDamage: number;
+  /** Ticks before a triggered trap resets (default 50 = 5s) */
+  trapCooldown: number;
   friendlyCount: number;
   initialEnemies: number;
   /** Ticks per enemy spawn (default 100 = 10s) */
@@ -177,8 +217,20 @@ export interface SimParams {
   tickMs: number;
   /** Vision radius in squares */
   visionRadius: number;
-  /** Whether enemy agents share discoveries (Milestone 5+, default false for M1-M4) */
+  /** Whether enemies retain long-term memory of explored edges/squares (Level 2+) */
+  enemyMemory: boolean;
+  /** Whether enemies follow observed friendly trails to discover shortcuts & gates (Section 12.1) */
+  enemyFollowing: boolean;
+  /** Whether enemies actively rush & tailgate observed open gates (Section 12.2) */
+  enemyTailgating: boolean;
+  /** Whether enemy agents share discoveries originating from real observations (Section 12.3) */
   enemySharedKnowledge: boolean;
+  /** Smarter breaching: exploit fragile/damaged gates & converge on breaches (Level 4+) */
+  enemySmartBreaching: boolean;
+  /** Exit blockades: guard/blockade frequently used gates & bottlenecks (Level 7+) */
+  enemyExitBlockade: boolean;
+  /** Coordinated attack & defense: balance base defense and flanking home (Level 8+) */
+  enemyCoordinated: boolean;
   /** Relative pathfinding cost for traversing a friendly gate */
   friendlyGateCost: number;
   /** Relative pathfinding cost for enemy breaching a gate */
@@ -187,6 +239,8 @@ export interface SimParams {
   enemyWallBreachCost: number;
   /** Relative pathfinding cost for enemy exploring an unknown edge */
   enemyUnknownEdgeCost: number;
+  /** Extra pathfinding cost for enemy routing through a known trap/hazard square */
+  enemyHazardAvoidCost: number;
 }
 
 export interface EdgePlacement {
@@ -199,11 +253,13 @@ export interface EdgePlacement {
 export interface MazeConfig {
   homePos: Coord;
   edges: EdgePlacement[];
+  traps?: Coord[];
 }
 
 export interface LevelConfig {
   id: string;
   name: string;
+  description?: string;
   enemyBasePos: Coord;
   params: Partial<SimParams>;
 }
@@ -223,6 +279,7 @@ export interface SimEvent {
     | 'agent_incapacitated'
     | 'structure_hit'
     | 'structure_destroyed'
+    | 'trap_trigger'
     | 'intent_change'
     | 'capture_start'
     | 'capture_reset'
@@ -251,6 +308,8 @@ export interface BattleMetrics {
   gateEnemyTailgates: number;
   enemyEdgesDiscovered: number;
   totalConstructedEdges: number;
+  trapTriggers: number;
+  trapDamageDealt: number;
 }
 
 export interface FriendlyIntel {
@@ -268,12 +327,14 @@ export interface SimulationState {
   home: BaseState;
   enemyBase: EnemyBaseState;
   edges: Record<string, Edge>;
+  traps: Record<string, Trap>;
   agents: Agent[];
   nextAgentId: number;
   collectiveIntent: CollectiveIntent;
   intentSinceTick: number;
   rallyPoint: Coord | null;
   friendlyIntel: FriendlyIntel;
+  sharedEnemyMap: PerceivedMap;
   outcome: BattleOutcome;
   defeatReason: DefeatReason;
   metrics: BattleMetrics;
@@ -288,6 +349,9 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   constructionAllowance: 40,
   wallCost: 1,
   gateCost: 1,
+  trapCost: 2,
+  trapDamage: 15,
+  trapCooldown: 120, // 12s
   friendlyCount: 8,
   initialEnemies: 0,
   enemyProductionInterval: 100, // 10s
@@ -307,11 +371,18 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   battleTimeLimit: 2400, // 240s
   tickMs: 100,
   visionRadius: 4,
+  enemyMemory: true,
+  enemyFollowing: false,
+  enemyTailgating: false,
   enemySharedKnowledge: false,
+  enemySmartBreaching: false,
+  enemyExitBlockade: false,
+  enemyCoordinated: false,
   friendlyGateCost: 1.5,
   enemyGateBreachCost: 6,
   enemyWallBreachCost: 60,
   enemyUnknownEdgeCost: 1.35,
+  enemyHazardAvoidCost: 6,
 };
 
 export const DEFAULT_LEVEL: LevelConfig = {

@@ -243,19 +243,50 @@ export function findEnemyPath(
       } else if (info.kind === 'open' || info.kind === 'destroyed') {
         stepCost = 1.0;
       } else if (info.kind === 'gate') {
-        if (info.gateState === 'open' && info.lastSeenTick === sim.tick) {
-          stepCost = 1.0;
+        const recentlyOpen =
+          (info.gateState === 'open' || info.gateState === 'opening') &&
+          (info.lastSeenTick === sim.tick ||
+            (sim.params.enemyTailgating && sim.tick - info.lastSeenTick <= 3));
+        if (recentlyOpen) {
+          stepCost = sim.params.enemyTailgating ? 0.8 : 1.0;
+        } else if (sim.params.enemySmartBreaching) {
+          const dur = info.durabilityRatio ?? 1.0;
+          const activeBreach =
+            info.lastAttackedTick !== undefined && sim.tick - info.lastAttackedTick <= 20;
+          // Smart breaching exploits fragile gates (4.8 intact) and converges strongly on
+          // damaged or actively-breached gates (~1.8–3.0) while open funnels (1-3 steps) stay attractive.
+          let cost = sim.params.enemyGateBreachCost * (0.2 + 0.6 * dur);
+          if (activeBreach || dur < 0.99) {
+            cost *= 0.65;
+          }
+          stepCost = Math.max(1.8, cost);
         } else {
           stepCost = sim.params.enemyGateBreachCost;
         }
       } else {
         // Known wall
-        stepCost = sim.params.enemyWallBreachCost;
+        if (sim.params.enemySmartBreaching) {
+          const dur = info.durabilityRatio ?? 1.0;
+          const activeBreach =
+            info.lastAttackedTick !== undefined && sim.tick - info.lastAttackedTick <= 20;
+          const congestionFactor = Math.max(0.45, 1 - agent.congestedTicks * 0.025);
+          let cost = sim.params.enemyWallBreachCost * (0.2 + 0.8 * dur) * congestionFactor;
+          if (activeBreach || dur < 0.9) {
+            cost *= 0.65;
+          }
+          stepCost = Math.max(4.0, cost);
+        } else {
+          stepCost = sim.params.enemyWallBreachCost;
+        }
       }
 
       if (!coordsEqual(step.coord, goal)) {
         if (enemyOccupied.has(nk)) {
-          stepCost += 1.2;
+          stepCost += sim.params.enemyCoordinated ? 1.8 : 1.2;
+        }
+        // Known hazard (triggered trap observed directly or shared)
+        if (perceived.hazards[nk]) {
+          stepCost += sim.params.enemyHazardAvoidCost;
         }
         // Slight preference for less-recently visited squares to encourage exploration
         const lastVis = perceived.visited[nk];

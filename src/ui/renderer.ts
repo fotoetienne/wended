@@ -1,6 +1,40 @@
 import { coordsEqual, makeEdgeId } from '../sim/grid.ts';
 import type { Simulation } from '../sim/engine.ts';
-import type { Agent, Coord, Edge, MazeConfig, SimParams } from '../sim/types.ts';
+import type { Agent, Coord, Edge, MazeConfig, SimParams, Trap } from '../sim/types.ts';
+
+export type VisualEffect =
+  | {
+      kind: 'ring';
+      px: number;
+      py: number;
+      startR: number;
+      endR: number;
+      color: string;
+      lineWidth: number;
+      startMs: number;
+      durationMs: number;
+    }
+  | {
+      kind: 'slash';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      color: string;
+      startMs: number;
+      durationMs: number;
+    }
+  | {
+      kind: 'debris';
+      px: number;
+      py: number;
+      vx: number;
+      vy: number;
+      size: number;
+      color: string;
+      startMs: number;
+      durationMs: number;
+    };
 
 export interface RenderOptions {
   mode: 'build' | 'battle';
@@ -12,9 +46,11 @@ export interface RenderOptions {
   subTickAlpha: number;
   hoverEdge: { orientation: 'h' | 'v'; x: number; y: number } | null;
   hoverSquare: Coord | null;
-  selectedTool: 'wall' | 'gate' | 'home' | 'erase';
+  selectedTool: 'wall' | 'gate' | 'trap' | 'home' | 'erase';
   inspectedAgentId: number | null;
   showEnemyMap: boolean;
+  effects?: VisualEffect[];
+  nowMs?: number;
 }
 
 const PAD = 18;
@@ -90,8 +126,26 @@ export function renderBoard(
     drawEnemyDiscoveredOverlay(ctx, sim, cell);
   }
 
+  // 4b. Traps (square-based floor structures)
+  if (mode === 'battle' && sim) {
+    for (const trap of Object.values(sim.traps)) {
+      drawTrap(ctx, trap, cell, sim.tick, params);
+    }
+  } else {
+    for (const tp of maze.traps ?? []) {
+      const dummyTrap: Trap = {
+        id: `${tp.x},${tp.y}`,
+        pos: tp,
+        readyTick: 0,
+        lastTriggeredTick: null,
+        triggerCount: 0,
+      };
+      drawTrap(ctx, dummyTrap, cell, 0, params);
+    }
+  }
+
   // 5. Bases (Home & Enemy Base)
-  drawHome(ctx, maze.homePos, cell, sim);
+  drawHome(ctx, maze.homePos, cell, sim, opts.nowMs ?? 0);
   drawEnemyBase(ctx, opts.enemyBasePos, cell, sim);
 
   // 6. Walls & Gates
@@ -126,15 +180,18 @@ export function renderBoard(
 
   // 7. Build-mode hover preview
   if (mode === 'build') {
-    if (opts.selectedTool === 'home' && opts.hoverSquare) {
+    if ((opts.selectedTool === 'home' || opts.selectedTool === 'trap') && opts.hoverSquare) {
       const { px, py } = squareToPixelCenter(opts.hoverSquare, cell);
       ctx.save();
-      ctx.strokeStyle = 'rgba(76, 122, 107, 0.75)';
+      ctx.strokeStyle =
+        opts.selectedTool === 'home'
+          ? 'rgba(76, 122, 107, 0.75)'
+          : 'rgba(160, 71, 58, 0.75)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(px - cell * 0.42, py - cell * 0.42, cell * 0.84, cell * 0.84);
       ctx.restore();
-    } else if (opts.hoverEdge && opts.selectedTool !== 'home') {
+    } else if (opts.hoverEdge && opts.selectedTool !== 'home' && opts.selectedTool !== 'trap') {
       drawHoverEdge(ctx, opts.hoverEdge, cell, opts.selectedTool);
     }
   }
@@ -147,6 +204,11 @@ export function renderBoard(
       drawAgent(ctx, agent, sim, cell, subTickAlpha, agent.id === opts.inspectedAgentId);
     }
   }
+
+  // 9. Transient 60fps visual effects (strictly cosmetic, never affects simulation)
+  if (opts.effects && opts.effects.length > 0) {
+    drawVisualEffects(ctx, opts.effects, opts.nowMs ?? performance.now());
+  }
 }
 
 function drawEnemyDiscoveredOverlay(
@@ -155,10 +217,14 @@ function drawEnemyDiscoveredOverlay(
   cell: number
 ): void {
   const discoveredSquares = new Set<string>();
+  const discoveredHazards = new Set<string>();
   for (const a of sim.agents) {
     if (a.faction !== 'enemy' || !a.perceived) continue;
     for (const key of Object.keys(a.perceived.observed)) {
       discoveredSquares.add(key);
+    }
+    for (const hKey of Object.keys(a.perceived.hazards)) {
+      discoveredHazards.add(hKey);
     }
   }
   ctx.fillStyle = 'rgba(181, 69, 61, 0.08)';
@@ -168,31 +234,109 @@ function drawEnemyDiscoveredOverlay(
     const y = Number(ys);
     ctx.fillRect(PAD + x * cell + 1, PAD + y * cell + 1, cell - 2, cell - 2);
   }
+  if (discoveredHazards.size > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(181, 69, 61, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([3, 2]);
+    for (const hKey of discoveredHazards) {
+      const [xs, ys] = hKey.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      ctx.strokeRect(PAD + x * cell + 3, PAD + y * cell + 3, cell - 6, cell - 6);
+    }
+    ctx.restore();
+  }
+}
+
+function drawTrap(
+  ctx: CanvasRenderingContext2D,
+  trap: Trap,
+  cell: number,
+  tick: number,
+  params: SimParams
+): void {
+  const { px, py } = squareToPixelCenter(trap.pos, cell);
+  const r = cell * 0.3;
+  const armed = tick >= trap.readyTick;
+  const justTriggered = trap.lastTriggeredTick !== null && tick - trap.lastTriggeredTick <= 4;
+
+  ctx.save();
+
+  // Brief subtle trigger pulse
+  if (justTriggered) {
+    ctx.fillStyle = 'rgba(181, 69, 61, 0.28)';
+    ctx.beginPath();
+    ctx.arc(px, py, cell * 0.44, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Recessed floor plate
+  ctx.fillStyle = armed ? 'rgba(160, 71, 58, 0.16)' : 'rgba(120, 114, 104, 0.12)';
+  ctx.strokeStyle = armed ? '#9e473a' : '#8d8578';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(px, py - r);
+  ctx.lineTo(px + r, py);
+  ctx.lineTo(px, py + r);
+  ctx.lineTo(px - r, py);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner crosshairs (shows armed jaws)
+  if (armed) {
+    ctx.strokeStyle = '#9e473a';
+    ctx.lineWidth = 1.6;
+    const ir = r * 0.48;
+    ctx.beginPath();
+    ctx.moveTo(px - ir, py - ir);
+    ctx.lineTo(px + ir, py + ir);
+    ctx.moveTo(px + ir, py - ir);
+    ctx.lineTo(px - ir, py + ir);
+    ctx.stroke();
+  } else if (params.trapCooldown > 0) {
+    // Cooldown reset arc
+    const remaining = Math.max(0, trap.readyTick - tick);
+    const prog = 1 - Math.min(1, remaining / params.trapCooldown);
+    ctx.strokeStyle = 'rgba(158, 71, 58, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, r * 0.62, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 function drawHome(
   ctx: CanvasRenderingContext2D,
   pos: Coord,
   cell: number,
-  sim: Simulation | null
+  sim: Simulation | null,
+  nowMs: number
 ): void {
   const { px, py } = squareToPixelCenter(pos, cell);
   const r = cell * 0.42;
 
   ctx.save();
-  // Soft warm glow
-  const insideCount = sim
-    ? sim.agents.filter((a) => a.alive && a.faction === 'friendly' && a.location === 'home').length
-    : 8;
+  // Soft warm glow (gently pulses when injured agents inside are actively recovering)
+  const insideAgents = sim
+    ? sim.agents.filter((a) => a.alive && a.faction === 'friendly' && a.location === 'home')
+    : [];
+  const insideCount = sim ? insideAgents.length : 8;
   const occupied = sim ? sim.home.occupiedByHostileId !== null : false;
+  const isHealing = !occupied && insideAgents.some((a) => a.hp < a.maxHp);
 
   if (!occupied && insideCount > 0) {
-    const grad = ctx.createRadialGradient(px, py, r * 0.2, px, py, r * 1.45);
-    grad.addColorStop(0, 'rgba(245, 216, 150, 0.55)');
+    const pulse = isHealing ? 1 + 0.14 * Math.sin(nowMs * 0.006) : 1;
+    const glowR = r * 1.45 * pulse;
+    const grad = ctx.createRadialGradient(px, py, r * 0.2, px, py, glowR);
+    grad.addColorStop(0, isHealing ? 'rgba(245, 216, 150, 0.72)' : 'rgba(245, 216, 150, 0.52)');
     grad.addColorStop(1, 'rgba(245, 216, 150, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(px, py, r * 1.45, 0, Math.PI * 2);
+    ctx.arc(px, py, glowR, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -302,7 +446,7 @@ function drawCaptureRing(
   ctx.restore();
 }
 
-function edgeSegmentPixels(
+export function edgeSegmentPixels(
   edge: Pick<Edge, 'orientation' | 'x' | 'y'>,
   cell: number
 ): [number, number, number, number] {
@@ -529,6 +673,47 @@ function drawAgent(
   ctx.restore();
 }
 
+function drawVisualEffects(
+  ctx: CanvasRenderingContext2D,
+  effects: VisualEffect[],
+  nowMs: number
+): void {
+  ctx.save();
+  for (const fx of effects) {
+    const elapsed = nowMs - fx.startMs;
+    if (elapsed < 0 || elapsed >= fx.durationMs) continue;
+    const t = elapsed / fx.durationMs;
+    const easeOut = 1 - (1 - t) * (1 - t);
+    const alpha = Math.max(0, 1 - t);
+
+    ctx.globalAlpha = alpha;
+    if (fx.kind === 'ring') {
+      const r = fx.startR + (fx.endR - fx.startR) * easeOut;
+      ctx.strokeStyle = fx.color;
+      ctx.lineWidth = Math.max(0.8, fx.lineWidth * (1 - t * 0.5));
+      ctx.beginPath();
+      ctx.arc(fx.px, fx.py, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (fx.kind === 'slash') {
+      ctx.strokeStyle = fx.color;
+      ctx.lineWidth = 2.4 * (1 - t * 0.5);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(fx.x1, fx.y1);
+      ctx.lineTo(fx.x2, fx.y2);
+      ctx.stroke();
+    } else if (fx.kind === 'debris') {
+      const dtSec = elapsed / 1000;
+      const x = fx.px + fx.vx * dtSec;
+      const y = fx.py + fx.vy * dtSec + 28 * dtSec * dtSec;
+      const s = fx.size * (1 - t * 0.45);
+      ctx.fillStyle = fx.color;
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * Hit-test canvas pixel coordinates to either nearest buildable grid edge or grid square.
  */
@@ -536,7 +721,8 @@ export function hitTestCanvas(
   px: number,
   py: number,
   canvasWidth: number,
-  params: SimParams
+  params: SimParams,
+  edgeTolerance = 0.34
 ): {
   square: Coord | null;
   edge: { orientation: 'h' | 'v'; x: number; y: number } | null;
@@ -562,7 +748,7 @@ export function hitTestCanvas(
   const minD = Math.min(distLeft, distRight, distTop, distBottom);
 
   let edge: { orientation: 'h' | 'v'; x: number; y: number } | null = null;
-  if (minD < 0.34) {
+  if (minD < edgeTolerance) {
     if (minD === distLeft && sx > 0 && sy >= 0 && sy < params.boardHeight) {
       edge = { orientation: 'v', x: sx - 1, y: sy };
     } else if (minD === distRight && sx >= 0 && sx + 1 < params.boardWidth && sy >= 0 && sy < params.boardHeight) {

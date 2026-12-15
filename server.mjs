@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4173);
+const HOST = process.env.HOST ?? '0.0.0.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -60,6 +62,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Wended prototype running at http://127.0.0.1:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Wended prototype running at:`);
+  console.log(`  Local:   http://127.0.0.1:${PORT}`);
+  if (HOST === '0.0.0.0') {
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const addr of addrs ?? []) {
+        if (addr.family === 'IPv4' && !addr.internal) {
+          console.log(`  Network: http://${addr.address}:${PORT}`);
+        }
+      }
+    }
+  }
 });

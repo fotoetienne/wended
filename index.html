@@ -38,6 +38,7 @@
               <div class="result-actions">
                 <button id="btn-result-retry" class="btn secondary">Retry Battle</button>
                 <button id="btn-result-edit" class="btn primary">Edit Maze</button>
+                <button id="btn-result-next" class="btn primary hidden">Next Level</button>
               </div>
             </div>
           </div>
@@ -55,6 +56,8 @@
               </div>
             </div>
 
+            <button id="btn-start" class="btn primary large" style="margin-bottom: 10px;">Start Battle</button>
+
             <div class="tool-grid">
               <button class="tool-btn active" data-tool="wall">
                 <span class="swatch swatch-wall"></span>
@@ -63,6 +66,10 @@
               <button class="tool-btn" data-tool="gate">
                 <span class="swatch swatch-gate"></span>
                 <span>Gate <small>(1)</small></span>
+              </button>
+              <button class="tool-btn" data-tool="trap">
+                <span class="swatch swatch-trap"></span>
+                <span>Trap <small>(2)</small></span>
               </button>
               <button class="tool-btn" data-tool="home">
                 <span class="swatch swatch-home"></span>
@@ -75,7 +82,7 @@
             </div>
 
             <p class="hint">
-              Drag along grid edges to place walls or gates. Tap an existing wall with Gate to convert it.
+              Drag edges for walls/gates, tap squares for traps or home. Traps damage enemies only and reset after a cooldown.
             </p>
 
             <div class="field-group">
@@ -86,9 +93,8 @@
             <div class="field-group">
               <label for="select-level">Opponent</label>
               <select id="select-level"></select>
+              <p id="level-desc" class="hint" style="margin-top: 4px;"></p>
             </div>
-
-            <button id="btn-start" class="btn primary large">Start Battle</button>
           </section>
 
           <!-- Battle Controls -->
@@ -104,6 +110,7 @@
                 <button class="seg-btn active" data-speed="1">1×</button>
                 <button class="seg-btn" data-speed="2">2×</button>
                 <button class="seg-btn" data-speed="4">4×</button>
+                <button class="seg-btn" data-speed="8">8×</button>
               </div>
             </div>
 

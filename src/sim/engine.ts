@@ -6,6 +6,7 @@ import {
   edgeIdBetween,
   getNeighbors,
   inBounds,
+  inRect,
   isEdgeBuildable,
   isEdgeCurrentlyOpen,
   makeEdgeId,
@@ -29,6 +30,7 @@ import type {
   SimEvent,
   SimParams,
   SimulationState,
+  Trap,
 } from './types.ts';
 import { DEFAULT_LEVEL, DEFAULT_SIM_PARAMS, SIM_VERSION } from './types.ts';
 
@@ -55,6 +57,8 @@ export function createEmptyPerceivedMap(): PerceivedMap {
     observed: {},
     knowsHomeExact: false,
     seenFriendlies: {},
+    friendlyTrails: {},
+    hazards: {},
   };
 }
 
@@ -68,12 +72,14 @@ export class Simulation {
   public home: BaseState;
   public enemyBase: EnemyBaseState;
   public edges: Record<string, Edge>;
+  public traps: Record<string, Trap> = {};
   public agents: Agent[] = [];
   public nextAgentId: number = 1;
   public collectiveIntent: CollectiveIntent = 'defend';
   public intentSinceTick: number = 0;
   public rallyPoint: Coord | null = null;
   public friendlyIntel: FriendlyIntel = { seenEnemies: {} };
+  public sharedEnemyMap: PerceivedMap = createEmptyPerceivedMap();
   public outcome: BattleOutcome = 'ongoing';
   public defeatReason: DefeatReason = null;
   public metrics: BattleMetrics;
@@ -94,6 +100,7 @@ export class Simulation {
     this.maze = {
       homePos: { ...options.maze.homePos },
       edges: options.maze.edges.map((e) => ({ ...e })),
+      traps: (options.maze.traps ?? []).map((t) => ({ ...t })),
     };
 
     this.edges = createEmptyEdges(this.params.boardWidth, this.params.boardHeight);
@@ -127,6 +134,23 @@ export class Simulation {
         edge.gateState = 'closed';
         constructedCount++;
       }
+    }
+
+    // Place traps inside buildArea (cannot share a square with Home or Enemy Base)
+    for (const tp of this.maze.traps ?? []) {
+      if (!inBounds(tp, this.params.boardWidth, this.params.boardHeight)) continue;
+      if (!inRect(tp, this.params.buildArea)) continue;
+      if (coordsEqual(tp, this.maze.homePos)) continue;
+      if (coordsEqual(tp, level.enemyBasePos)) continue;
+      const tid = coordKey(tp);
+      if (this.traps[tid]) continue;
+      this.traps[tid] = {
+        id: tid,
+        pos: { ...tp },
+        readyTick: 0,
+        lastTriggeredTick: null,
+        triggerCount: 0,
+      };
     }
 
     this.home = {
@@ -167,6 +191,8 @@ export class Simulation {
       gateEnemyTailgates: 0,
       enemyEdgesDiscovered: 0,
       totalConstructedEdges: constructedCount,
+      trapTriggers: 0,
+      trapDamageDealt: 0,
     };
 
     // Spawn all friendly agents inside home
@@ -472,6 +498,34 @@ export class Simulation {
       }
     }
 
+    // Resolve armed traps occupied by enemy agents (enemy-only trigger, simultaneous with combat)
+    for (const trap of Object.values(this.traps)) {
+      if (this.tick < trap.readyTick) continue;
+      const occ = this.getOccupant(trap.pos);
+      if (!occ || !occ.alive || occ.faction !== 'enemy') continue;
+
+      agentDamage.set(occ.id, (agentDamage.get(occ.id) ?? 0) + this.params.trapDamage);
+      trap.readyTick = this.tick + this.params.trapCooldown;
+      trap.lastTriggeredTick = this.tick;
+      trap.triggerCount += 1;
+      this.metrics.trapTriggers += 1;
+      this.metrics.trapDamageDealt += this.params.trapDamage;
+
+      if (occ.perceived) {
+        occ.perceived.hazards[trap.id] = {
+          lastSeenTick: this.tick,
+          observedByAgentId: occ.id,
+        };
+      }
+
+      this.emit('trap_trigger', {
+        trapId: trap.id,
+        pos: trap.pos,
+        targetId: occ.id,
+        damage: this.params.trapDamage,
+      });
+    }
+
     for (const [targetId, dmg] of agentDamage) {
       const target = this.getAgent(targetId);
       if (target) {
@@ -732,6 +786,11 @@ export class Simulation {
 
   private countUniqueEnemyDiscoveredEdges(): number {
     const seen = new Set<string>();
+    for (const [eid, info] of Object.entries(this.sharedEnemyMap.edges)) {
+      if (info.kind === 'wall' || info.kind === 'gate' || info.kind === 'destroyed') {
+        seen.add(eid);
+      }
+    }
     for (const agent of this.agents) {
       if (agent.perceived) {
         for (const [eid, info] of Object.entries(agent.perceived.edges)) {
@@ -989,12 +1048,14 @@ export class Simulation {
       home: this.home,
       enemyBase: this.enemyBase,
       edges: this.edges,
+      traps: this.traps,
       agents: this.agents,
       nextAgentId: this.nextAgentId,
       collectiveIntent: this.collectiveIntent,
       intentSinceTick: this.intentSinceTick,
       rallyPoint: this.rallyPoint,
       friendlyIntel: this.friendlyIntel,
+      sharedEnemyMap: this.sharedEnemyMap,
       outcome: this.outcome,
       defeatReason: this.defeatReason,
       metrics: this.metrics,
@@ -1028,12 +1089,14 @@ export class Simulation {
     sim.home = cloned.home;
     sim.enemyBase = cloned.enemyBase;
     sim.edges = cloned.edges;
+    sim.traps = cloned.traps ?? {};
     sim.agents = cloned.agents;
     sim.nextAgentId = cloned.nextAgentId;
     sim.collectiveIntent = cloned.collectiveIntent;
     sim.intentSinceTick = cloned.intentSinceTick;
     sim.rallyPoint = cloned.rallyPoint;
     sim.friendlyIntel = cloned.friendlyIntel;
+    sim.sharedEnemyMap = cloned.sharedEnemyMap ?? createEmptyPerceivedMap();
     sim.outcome = cloned.outcome;
     sim.defeatReason = cloned.defeatReason;
     sim.metrics = cloned.metrics;

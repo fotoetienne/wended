@@ -1,6 +1,7 @@
 import {
   coordKey,
   coordsEqual,
+  edgeEndpoints,
   edgeIdBetween,
   getNeighbors,
   hasLineOfSight,
@@ -10,9 +11,12 @@ import {
 } from './grid.ts';
 import { findEnemyPath, findFriendlyPath } from './pathfinding.ts';
 import type { AgentActionRequest, Simulation } from './engine.ts';
-import type { Agent, CollectiveIntent, Coord } from './types.ts';
+import type { Agent, CollectiveIntent, Coord, Edge, PerceivedMap } from './types.ts';
 
 const INTEL_EXPIRY_TICKS = 60;
+const SHORT_MEMORY_TICKS = 25;
+const TRAIL_MAX_LEN = 6;
+const TRAIL_EXPIRY_TICKS = 45;
 
 /**
  * Default autonomous AI controller for Milestone 2+.
@@ -41,6 +45,164 @@ export function runAutonomousAI(sim: Simulation): AgentActionRequest[] {
   }
 
   return requests;
+}
+
+function recordObservedEdge(
+  pm: PerceivedMap,
+  edge: Edge,
+  tick: number,
+  observerId: number
+): void {
+  const prev = pm.edges[edge.id];
+  const durabilityRatio = edge.maxDurability > 0 ? edge.durability / edge.maxDurability : 1;
+  let gateActivityCount = prev?.gateActivityCount;
+  let lastOpenSeenTick = prev?.lastOpenSeenTick;
+
+  if (edge.kind === 'gate' && (edge.gateState === 'open' || edge.gateState === 'opening')) {
+    if (
+      prev?.gateState !== edge.gateState ||
+      lastOpenSeenTick === undefined ||
+      tick - lastOpenSeenTick > 6
+    ) {
+      gateActivityCount = (gateActivityCount ?? 0) + 1;
+    }
+    lastOpenSeenTick = tick;
+  }
+
+  pm.edges[edge.id] = {
+    kind: edge.kind,
+    gateState: edge.kind === 'gate' ? edge.gateState : undefined,
+    lastSeenTick: tick,
+    durabilityRatio: edge.kind === 'wall' || edge.kind === 'gate' ? durabilityRatio : undefined,
+    lastAttackedTick: prev?.lastAttackedTick,
+    gateActivityCount,
+    lastOpenSeenTick,
+    observedByAgentId: observerId,
+  };
+}
+
+function recordFriendlyTrail(pm: PerceivedMap, friendlyId: number, pos: Coord, tick: number): void {
+  let trail = pm.friendlyTrails[friendlyId];
+  if (!trail) {
+    trail = [];
+    pm.friendlyTrails[friendlyId] = trail;
+  }
+  const last = trail[trail.length - 1];
+  if (!last || last.x !== pos.x || last.y !== pos.y) {
+    trail.push({ x: pos.x, y: pos.y, tick });
+    if (trail.length > TRAIL_MAX_LEN) {
+      trail.shift();
+    }
+  } else {
+    last.tick = tick;
+  }
+}
+
+function syncSharedEnemyKnowledge(sim: Simulation, aliveEnemies: Agent[]): void {
+  const shared = sim.sharedEnemyMap;
+
+  // 1. Merge real observations from each enemy into sharedEnemyMap
+  for (const e of aliveEnemies) {
+    if (!e.perceived) continue;
+    const pm = e.perceived;
+
+    if (pm.knowsHomeExact) {
+      shared.knowsHomeExact = true;
+    }
+
+    for (const [eid, info] of Object.entries(pm.edges)) {
+      const existing = shared.edges[eid];
+      if (!existing || info.lastSeenTick > existing.lastSeenTick) {
+        shared.edges[eid] = {
+          ...info,
+          lastAttackedTick:
+            existing?.lastAttackedTick !== undefined && info.lastAttackedTick !== undefined
+              ? Math.max(existing.lastAttackedTick, info.lastAttackedTick)
+              : info.lastAttackedTick ?? existing?.lastAttackedTick,
+          gateActivityCount: Math.max(
+            existing?.gateActivityCount ?? 0,
+            info.gateActivityCount ?? 0
+          ) || undefined,
+          lastOpenSeenTick:
+            existing?.lastOpenSeenTick !== undefined && info.lastOpenSeenTick !== undefined
+              ? Math.max(existing.lastOpenSeenTick, info.lastOpenSeenTick)
+              : info.lastOpenSeenTick ?? existing?.lastOpenSeenTick,
+        };
+      } else if (info.lastSeenTick === existing.lastSeenTick) {
+        if (
+          info.lastAttackedTick !== undefined &&
+          (existing.lastAttackedTick === undefined ||
+            info.lastAttackedTick > existing.lastAttackedTick)
+        ) {
+          existing.lastAttackedTick = info.lastAttackedTick;
+        }
+        if ((info.gateActivityCount ?? 0) > (existing.gateActivityCount ?? 0)) {
+          existing.gateActivityCount = info.gateActivityCount;
+        }
+      }
+    }
+
+    for (const [sqKey, t] of Object.entries(pm.observed)) {
+      if (shared.observed[sqKey] === undefined || t > shared.observed[sqKey]) {
+        shared.observed[sqKey] = t;
+      }
+    }
+
+    for (const [hKey, hInfo] of Object.entries(pm.hazards)) {
+      const existing = shared.hazards[hKey];
+      if (!existing || hInfo.lastSeenTick > existing.lastSeenTick) {
+        shared.hazards[hKey] = { ...hInfo };
+      }
+    }
+  }
+
+  // 2. Propagate shared structural discoveries back to each enemy's perceived map
+  // (Section 12.3: share discovered passages, walls, gates, breaches, hazards, and home location;
+  // individual friendly trail following remains strictly personal to the observing enemy.)
+  for (const e of aliveEnemies) {
+    if (!e.perceived) continue;
+    const pm = e.perceived;
+
+    if (shared.knowsHomeExact) {
+      pm.knowsHomeExact = true;
+    }
+
+    for (const [eid, sInfo] of Object.entries(shared.edges)) {
+      const local = pm.edges[eid];
+      if (!local || sInfo.lastSeenTick > local.lastSeenTick) {
+        pm.edges[eid] = { ...sInfo };
+      } else {
+        if (
+          sInfo.lastAttackedTick !== undefined &&
+          (local.lastAttackedTick === undefined || sInfo.lastAttackedTick > local.lastAttackedTick)
+        ) {
+          local.lastAttackedTick = sInfo.lastAttackedTick;
+        }
+        if ((sInfo.gateActivityCount ?? 0) > (local.gateActivityCount ?? 0)) {
+          local.gateActivityCount = sInfo.gateActivityCount;
+        }
+        if (
+          sInfo.lastOpenSeenTick !== undefined &&
+          (local.lastOpenSeenTick === undefined || sInfo.lastOpenSeenTick > local.lastOpenSeenTick)
+        ) {
+          local.lastOpenSeenTick = sInfo.lastOpenSeenTick;
+        }
+      }
+    }
+
+    for (const [sqKey, t] of Object.entries(shared.observed)) {
+      if (pm.observed[sqKey] === undefined || t > pm.observed[sqKey]) {
+        pm.observed[sqKey] = t;
+      }
+    }
+
+    for (const [hKey, hInfo] of Object.entries(shared.hazards)) {
+      const local = pm.hazards[hKey];
+      if (!local || hInfo.lastSeenTick > local.lastSeenTick) {
+        pm.hazards[hKey] = { ...hInfo };
+      }
+    }
+  }
 }
 
 function updateObservations(sim: Simulation): void {
@@ -77,11 +239,42 @@ function updateObservations(sim: Simulation): void {
     }
   }
 
+  // Collect currently open or opening gates so nearby enemies with LOS notice them immediately
+  const activeGates: Edge[] = [];
+  for (const edge of Object.values(sim.edges)) {
+    if (edge.kind === 'gate' && (edge.gateState === 'open' || edge.gateState === 'opening')) {
+      activeGates.push(edge);
+    }
+  }
+
+  // Collect traps that triggered on this tick so nearby enemies with LOS observe the hazard
+  const triggeredTraps = Object.values(sim.traps).filter((t) => t.lastTriggeredTick === sim.tick);
+
   // Enemy observation -> per-agent perceived map
   for (const e of aliveEnemies) {
     if (e.location === 'home' || !e.perceived) continue;
     const pos = e.location;
     const pm = e.perceived;
+
+    // Level 1 (enemyMemory: false): forget old discoveries beyond short-term memory
+    if (!sim.params.enemyMemory) {
+      for (const [eid, info] of Object.entries(pm.edges)) {
+        if (sim.tick - info.lastSeenTick > SHORT_MEMORY_TICKS) {
+          delete pm.edges[eid];
+        }
+      }
+      for (const [sqKey, t] of Object.entries(pm.visited)) {
+        if (sim.tick - t > SHORT_MEMORY_TICKS) {
+          delete pm.visited[sqKey];
+        }
+      }
+      for (const [hKey, info] of Object.entries(pm.hazards)) {
+        if (sim.tick - info.lastSeenTick > SHORT_MEMORY_TICKS) {
+          delete pm.hazards[hKey];
+        }
+      }
+    }
+
     const posKey = coordKey(pos);
     const shouldFullScan =
       (sim.tick + e.id) % 5 === 0 || pm.observed[posKey] === undefined;
@@ -92,10 +285,26 @@ function updateObservations(sim: Simulation): void {
     for (const n of getNeighbors(pos, W, H)) {
       const edge = sim.edges[n.edgeId];
       if (edge) {
-        pm.edges[n.edgeId] = {
-          kind: edge.kind,
-          gateState: edge.kind === 'gate' ? edge.gateState : undefined,
+        recordObservedEdge(pm, edge, sim.tick, e.id);
+      }
+    }
+
+    // Real-time LOS check for active (open/opening) gates within vision radius
+    for (const gate of activeGates) {
+      const [a, b] = edgeEndpoints(gate);
+      if (manhattan(pos, a) > r && manhattan(pos, b) > r) continue;
+      if (hasLineOfSight(pos, a, sim.edges, r) || hasLineOfSight(pos, b, sim.edges, r)) {
+        recordObservedEdge(pm, gate, sim.tick, e.id);
+      }
+    }
+
+    // Real-time LOS check for traps that triggered on this tick (strictly observed hazards)
+    for (const trap of triggeredTraps) {
+      if (manhattan(pos, trap.pos) > r) continue;
+      if (hasLineOfSight(pos, trap.pos, sim.edges, r)) {
+        pm.hazards[trap.id] = {
           lastSeenTick: sim.tick,
+          observedByAgentId: e.id,
         };
       }
     }
@@ -123,30 +332,52 @@ function updateObservations(sim: Simulation): void {
             const edge = sim.edges[n.edgeId];
             if (!edge) continue;
             if (manhattan(n.coord, pos) <= manhattan(target, pos)) {
-              pm.edges[n.edgeId] = {
-                kind: edge.kind,
-                gateState: edge.kind === 'gate' ? edge.gateState : undefined,
-                lastSeenTick: sim.tick,
-              };
+              recordObservedEdge(pm, edge, sim.tick, e.id);
             }
           }
         }
       }
     }
 
-    // Observe visible friendly agents
+    // Observe visible friendly agents & record their movement trails (Section 12.1)
     for (const f of aliveFriendlies) {
       if (f.location === 'home') continue;
       if (hasLineOfSight(pos, f.location, sim.edges, r)) {
         pm.seenFriendlies[f.id] = { x: f.location.x, y: f.location.y, tick: sim.tick };
+        recordFriendlyTrail(pm, f.id, f.location, sim.tick);
+
+        // If enemy physically sees a friendly crossing or opening an edge right next to it,
+        // the enemy observes that edge (strictly because f.location is in LOS).
+        if (f.move) {
+          const movedEdge = sim.edges[f.move.edgeId];
+          if (movedEdge) {
+            recordObservedEdge(pm, movedEdge, sim.tick, e.id);
+          }
+        } else if (f.waitingForGateEdgeId) {
+          const waitEdge = sim.edges[f.waitingForGateEdgeId];
+          if (waitEdge) {
+            recordObservedEdge(pm, waitEdge, sim.tick, e.id);
+          }
+        }
       }
     }
-    // Prune stale enemy sightings of friendlies
+
+    // Prune stale enemy sightings & trails of friendlies
     for (const [fidStr, info] of Object.entries(pm.seenFriendlies)) {
       if (sim.tick - info.tick > 30) {
         delete pm.seenFriendlies[Number(fidStr)];
       }
     }
+    for (const [fidStr, trail] of Object.entries(pm.friendlyTrails)) {
+      const filtered = trail.filter((pt) => sim.tick - pt.tick <= TRAIL_EXPIRY_TICKS);
+      if (filtered.length === 0) delete pm.friendlyTrails[Number(fidStr)];
+      else pm.friendlyTrails[Number(fidStr)] = filtered;
+    }
+  }
+
+  // Section 12.3: Share enemy knowledge originating strictly from real observations
+  if (sim.params.enemySharedKnowledge) {
+    syncSharedEnemyKnowledge(sim, aliveEnemies);
   }
 }
 
@@ -465,6 +696,7 @@ function moveFriendlyToward(
 function decideEnemyAction(sim: Simulation, agent: Agent): AgentActionRequest | null {
   if (agent.location === 'home' || !agent.perceived) return null;
   const pos = agent.location;
+  const pm = agent.perceived;
 
   // 1. Adjacent combat check across open edges
   const adjFriendlies = getAdjacentOpponents(sim, agent);
@@ -479,17 +711,91 @@ function decideEnemyAction(sim: Simulation, agent: Agent): AgentActionRequest | 
     return null;
   }
 
-  // 3. Defend own enemy base if occupied by friendly and nearby
-  if (sim.enemyBase.occupiedByHostileId !== null && manhattan(pos, sim.enemyBase.pos) <= 7) {
-    agent.intention = 'Defending enemy base';
-    return stepEnemyToward(sim, agent, sim.enemyBase.pos);
+  // 3. Defend own enemy base if occupied by friendly (or approached under coordinated defense)
+  const distToEnemyBase = manhattan(pos, sim.enemyBase.pos);
+  if (sim.enemyBase.occupiedByHostileId !== null) {
+    const defendRadius = sim.params.enemyCoordinated ? 11 : 7;
+    if (distToEnemyBase <= defendRadius) {
+      agent.intention = 'Defending enemy base';
+      return stepEnemyToward(sim, agent, sim.enemyBase.pos);
+    }
+  } else if (sim.params.enemyCoordinated && distToEnemyBase <= 8) {
+    // Coordinated defense: intercept observed friendlies threatening the enemy base
+    let baseThreat: Coord | null = null;
+    let bestThreatDist = 5;
+    for (const info of Object.values(pm.seenFriendlies)) {
+      if (sim.tick - info.tick > 15) continue;
+      const d = manhattan(info, sim.enemyBase.pos);
+      if (d < bestThreatDist) {
+        bestThreatDist = d;
+        baseThreat = { x: info.x, y: info.y };
+      }
+    }
+    if (baseThreat) {
+      // Only send the 4 closest enemies to intercept so the rest keep pressuring Home
+      const nearbyAllies = sim
+        .getAliveAgents('enemy')
+        .filter((e) => e.location !== 'home' && manhattan(e.location, sim.enemyBase.pos) <= 8)
+        .sort(
+          (a, b) =>
+            manhattan(a.location as Coord, sim.enemyBase.pos) -
+              manhattan(b.location as Coord, sim.enemyBase.pos) || a.id - b.id
+        );
+      if (nearbyAllies.slice(0, 4).some((e) => e.id === agent.id)) {
+        agent.intention = 'Defending enemy base';
+        return stepEnemyToward(sim, agent, baseThreat);
+      }
+    }
   }
 
-  // 4. Pursue closely seen friendly (within 2 squares) unless already very close to home
-  if (manhattan(pos, sim.home.pos) > 2) {
+  // 4. Deliberate gate tailgating (Section 12.2)
+  if (sim.params.enemyTailgating) {
+    const tailgateReq = tryDeliberateTailgate(sim, agent);
+    if (tailgateReq) return tailgateReq;
+  }
+
+  // 4b. Smart breaching commitment: if already adjacent to a damaged gate leading toward home
+  // (and no already-destroyed breach adjacent leading closer to home), finish breaching it.
+  if (sim.params.enemySmartBreaching) {
+    const myHomeDist = manhattan(pos, sim.home.pos);
+    const neighbors = getNeighbors(pos, sim.params.boardWidth, sim.params.boardHeight);
+    const hasOpenBreachCloser = neighbors.some((n) => {
+      const e = sim.edges[n.edgeId];
+      return e && e.kind === 'destroyed' && manhattan(n.coord, sim.home.pos) < myHomeDist;
+    });
+    if (!hasOpenBreachCloser) {
+      for (const n of neighbors) {
+        const edge = sim.edges[n.edgeId];
+        if (
+          edge &&
+          edge.kind === 'gate' &&
+          edge.gateState !== 'open' &&
+          edge.durability < edge.maxDurability &&
+          manhattan(n.coord, sim.home.pos) <= myHomeDist
+        ) {
+          markEdgeAttacked(sim, agent, edge.id);
+          agent.intention = 'Breaching a gate';
+          return { kind: 'attack_edge', agentId: agent.id, edgeId: edge.id };
+        }
+      }
+    }
+  }
+
+  // 5. Following observed friendly trails (Section 12.1)
+  // Follow when exploring for routes/shortcuts (don't get kited away once already adjacent/close to known Home)
+  if (
+    sim.params.enemyFollowing &&
+    manhattan(pos, sim.home.pos) > (pm.knowsHomeExact ? 4 : 2)
+  ) {
+    const followReq = tryFollowFriendlyTrail(sim, agent);
+    if (followReq) return followReq;
+  }
+
+  // 6. Short-range pursuit of closely seen friendly (within 2 squares) unless very close to home
+  if (!sim.params.enemyFollowing && manhattan(pos, sim.home.pos) > 2) {
     let closestFriendlyPos: Coord | null = null;
     let bestDist = 3;
-    for (const info of Object.values(agent.perceived.seenFriendlies)) {
+    for (const info of Object.values(pm.seenFriendlies)) {
       if (sim.tick - info.tick > 10) continue;
       const d = manhattan(pos, info);
       if (d < bestDist) {
@@ -503,9 +809,210 @@ function decideEnemyAction(sim: Simulation, agent: Agent): AgentActionRequest | 
     }
   }
 
-  // 5. Explore / navigate / breach toward general direction of friendly home
-  const req = stepEnemyToward(sim, agent, sim.home.pos);
-  return req;
+  // 7. Exit blockades (Level 7+): surround/hold observed active gates when congested
+  if (sim.params.enemyExitBlockade && manhattan(pos, sim.home.pos) > 2) {
+    const blockadeReq = tryExitBlockade(sim, agent);
+    if (blockadeReq !== undefined) return blockadeReq;
+  }
+
+  // 8. Explore / navigate / breach toward general direction of friendly home
+  return stepEnemyToward(sim, agent, sim.home.pos);
+}
+
+/**
+ * Section 12.2: Actively slip through an adjacent open gate, or rush toward a recently
+ * observed open/opening gate within 3 squares.
+ */
+function tryDeliberateTailgate(sim: Simulation, agent: Agent): AgentActionRequest | null {
+  if (agent.location === 'home' || !agent.perceived) return null;
+  const pos = agent.location;
+  const pm = agent.perceived;
+  const myHomeDist = manhattan(pos, sim.home.pos);
+
+  // 4a. Immediately slip through an adjacent open (non-closing) gate if it advances toward home or new territory
+  for (const n of getNeighbors(pos, sim.params.boardWidth, sim.params.boardHeight)) {
+    const info = pm.edges[n.edgeId];
+    if (!info || info.kind !== 'gate') continue;
+    const edge = sim.edges[n.edgeId];
+    if (!edge || edge.kind !== 'gate' || edge.gateState !== 'open' || edge.gateClosing) continue;
+    if (!sim.isSquareAvailable(n.coord, agent.id)) continue;
+
+    const nextHomeDist = manhattan(n.coord, sim.home.pos);
+    const recentlyVisited =
+      pm.visited[coordKey(n.coord)] !== undefined && sim.tick - pm.visited[coordKey(n.coord)] < 15;
+    if (nextHomeDist <= myHomeDist || !recentlyVisited) {
+      agent.intention = 'Tailgating through open gate';
+      return { kind: 'move', agentId: agent.id, to: n.coord, edgeId: n.edgeId };
+    }
+  }
+
+  // 4b. Rush toward a recently observed open/opening gate within 3 squares (strictly from perceived map)
+  let bestTarget: Coord | null = null;
+  let bestScore = Infinity;
+
+  for (const [eid, info] of Object.entries(pm.edges)) {
+    if (info.kind !== 'gate') continue;
+    if (info.gateState !== 'open' && info.gateState !== 'opening') continue;
+    if (sim.tick - info.lastSeenTick > 2) continue;
+
+    const edge = sim.edges[eid];
+    if (!edge) continue;
+    const [a, b] = edgeEndpoints(edge);
+    const da = manhattan(pos, a);
+    const db = manhattan(pos, b);
+    const minDist = Math.min(da, db);
+    // Only rush gates close enough to plausibly tailgate before closure
+    // (moving 1 square takes 5 ticks; an opening gate gives ~8-13 ticks, an open gate ~5 ticks)
+    const maxRushDist = info.gateState === 'opening' ? 2 : 1;
+    if (minDist === 0 || minDist > maxRushDist) continue;
+
+    // Target the far endpoint of the gate (preferring the side closer to home)
+    const farEnd =
+      da < db
+        ? b
+        : db < da
+          ? a
+          : manhattan(a, sim.home.pos) <= manhattan(b, sim.home.pos)
+            ? a
+            : b;
+
+    const score = minDist * 2 + (manhattan(farEnd, sim.home.pos) - myHomeDist);
+    if (score < bestScore) {
+      bestScore = score;
+      bestTarget = farEnd;
+    }
+  }
+
+  if (bestTarget) {
+    const req = stepEnemyToward(sim, agent, bestTarget);
+    if (req && req.kind === 'move') {
+      agent.intention = 'Rushing open gate';
+      return req;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Section 12.1: Follow an observed friendly agent's trail to discover shortcuts, gates,
+ * and routes toward Home (strictly using observed positions in perceived.friendlyTrails).
+ */
+function tryFollowFriendlyTrail(sim: Simulation, agent: Agent): AgentActionRequest | null {
+  if (agent.location === 'home' || !agent.perceived) return null;
+  const pos = agent.location;
+  const pm = agent.perceived;
+  const myHomeDist = manhattan(pos, sim.home.pos);
+
+  let bestTarget: Coord | null = null;
+  let bestScore = Infinity;
+
+  for (const [fidStr, trail] of Object.entries(pm.friendlyTrails)) {
+    if (trail.length === 0) continue;
+    const latest = trail[trail.length - 1];
+    if (sim.tick - latest.tick > 25) continue;
+
+    const distToLatest = manhattan(pos, latest);
+    if (distToLatest > 7) continue;
+
+    // Pick the earliest point on the trail that we haven't visited since the friendly passed through
+    let waypoint: Coord | null = null;
+    for (const pt of trail) {
+      if (coordsEqual(pos, pt)) continue;
+      const ourVis = pm.visited[coordKey(pt)] ?? -1;
+      if (ourVis < pt.tick) {
+        waypoint = { x: pt.x, y: pt.y };
+        break;
+      }
+    }
+    if (!waypoint) {
+      if (coordsEqual(pos, latest)) continue;
+      waypoint = { x: latest.x, y: latest.y };
+    }
+
+    // Strongly prefer following friendlies heading toward Home (e.g., retreating defenders!)
+    const friendlyHomeDist = manhattan(latest, sim.home.pos);
+    const towardHomeBonus = friendlyHomeDist < myHomeDist ? -3.0 : 0;
+    const score = distToLatest + towardHomeBonus + Number(fidStr) * 0.0001;
+    if (score < bestScore) {
+      bestScore = score;
+      bestTarget = waypoint;
+    }
+  }
+
+  if (!bestTarget) return null;
+
+  const req = stepEnemyToward(sim, agent, bestTarget);
+  if (req && (req.kind === 'move' || req.kind === 'attack_edge')) {
+    agent.intention = 'Following a friendly agent';
+    return req;
+  }
+  return null;
+}
+
+/**
+ * Level 7+: Exit blockades. When congested near an observed frequently-used gate,
+ * position on an adjacent square to surround/blockade the exit rather than wandering away.
+ * Returns undefined if not blockading (so normal navigation continues).
+ */
+function tryExitBlockade(
+  sim: Simulation,
+  agent: Agent
+): AgentActionRequest | null | undefined {
+  if (agent.location === 'home' || !agent.perceived) return undefined;
+  const pos = agent.location;
+  const pm = agent.perceived;
+
+  // Check if we are already adjacent to an observed active gate
+  for (const n of getNeighbors(pos, sim.params.boardWidth, sim.params.boardHeight)) {
+    const info = pm.edges[n.edgeId];
+    if (!info || info.kind !== 'gate' || (info.gateActivityCount ?? 0) < 2) continue;
+    const edge = sim.edges[n.edgeId];
+    if (!edge || edge.kind !== 'gate') continue;
+
+    // If gate is closed and we're on attack cooldown, hold the blockade square
+    if (edge.gateState !== 'open' && sim.tick < agent.nextAttackTick) {
+      agent.intention = 'Blockading exit';
+      return null;
+    }
+  }
+
+  // If congested, look for a nearby active gate (within 3 squares) and move to flank/blockade its exterior
+  if (agent.congestedTicks >= 3) {
+    for (const [eid, info] of Object.entries(pm.edges)) {
+      if (info.kind !== 'gate' || (info.gateActivityCount ?? 0) < 2) continue;
+      const edge = sim.edges[eid];
+      if (!edge || edge.kind !== 'gate') continue;
+      const [a, b] = edgeEndpoints(edge);
+      // Exterior endpoint is the one further from home
+      const exterior = manhattan(a, sim.home.pos) >= manhattan(b, sim.home.pos) ? a : b;
+      const dist = manhattan(pos, exterior);
+      if (dist >= 1 && dist <= 3) {
+        // Find an open square adjacent to the exterior endpoint to tighten the blockade
+        const flankCandidates = getNeighbors(
+          exterior,
+          sim.params.boardWidth,
+          sim.params.boardHeight
+        ).filter((n) => {
+          const eInfo = pm.edges[n.edgeId];
+          return (
+            (!eInfo || eInfo.kind === 'open' || eInfo.kind === 'destroyed') &&
+            sim.isSquareAvailable(n.coord, agent.id)
+          );
+        });
+        if (flankCandidates.length > 0) {
+          flankCandidates.sort((u, v) => manhattan(pos, u.coord) - manhattan(pos, v.coord));
+          const req = stepEnemyToward(sim, agent, flankCandidates[0].coord);
+          if (req && req.kind === 'move') {
+            agent.intention = 'Blockading exit';
+            return req;
+          }
+        }
+      }
+    }
+  }
+
+  return undefined;
 }
 
 function stepEnemyToward(
@@ -532,6 +1039,7 @@ function stepEnemyToward(
   if (!edge) return null;
 
   if (edge.kind === 'wall') {
+    markEdgeAttacked(sim, agent, eid);
     agent.intention = 'Breaching a wall';
     return { kind: 'attack_edge', agentId: agent.id, edgeId: eid };
   }
@@ -541,6 +1049,7 @@ function stepEnemyToward(
       agent.intention = 'Tailgating through open gate';
       return { kind: 'move', agentId: agent.id, to: next, edgeId: eid };
     }
+    markEdgeAttacked(sim, agent, eid);
     agent.intention = 'Breaching a gate';
     return { kind: 'attack_edge', agentId: agent.id, edgeId: eid };
   }
@@ -556,6 +1065,20 @@ function stepEnemyToward(
       : 'Exploring an unknown passage';
   }
   return { kind: 'move', agentId: agent.id, to: next, edgeId: eid };
+}
+
+function markEdgeAttacked(sim: Simulation, agent: Agent, edgeId: string): void {
+  if (!agent.perceived) return;
+  const local = agent.perceived.edges[edgeId];
+  if (local) {
+    local.lastAttackedTick = sim.tick;
+  }
+  if (sim.params.enemySharedKnowledge) {
+    const shared = sim.sharedEnemyMap.edges[edgeId];
+    if (shared) {
+      shared.lastAttackedTick = sim.tick;
+    }
+  }
 }
 
 function getAdjacentOpponents(sim: Simulation, agent: Agent): Agent[] {

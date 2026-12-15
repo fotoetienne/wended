@@ -191,6 +191,12 @@ body {
   background: var(--gate);
 }
 
+.swatch-trap {
+  background: #a0473a;
+  transform: rotate(45deg) scale(0.8);
+  border-radius: 2px;
+}
+
 .swatch-home {
   background: var(--home);
   border-radius: 50%;
@@ -417,7 +423,40 @@ select {
 }
 
 @media (max-width: 860px) {
+  #app {
+    padding: 10px 10px 24px;
+  }
+
+  .topbar {
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .subtitle {
+    display: none;
+  }
+
   .stage {
     grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .board-wrap {
+    padding: 8px;
+  }
+
+  .tool-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .tool-btn {
+    padding: 8px 6px;
+    font-size: 0.82rem;
+    gap: 6px;
+  }
+
+  select {
+    font-size: 16px;
   }
 }

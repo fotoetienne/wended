@@ -235,6 +235,42 @@ function randomConstruction(seed = 999): MazeConfig {
   return { homePos: { x: 7, y: 10 }, edges: dedupeEdges(chosen) };
 }
 
+/**
+ * 9. Open Field + Traps (32 allowance = 16 traps, 0 walls/gates):
+ * Tests Milestone 6 thesis: traps alone without architecture should not replace mazes.
+ */
+function openFieldWithTraps(): MazeConfig {
+  const traps = [];
+  for (let x = 4; x <= 10; x += 2) {
+    traps.push({ x, y: 5 });
+    traps.push({ x, y: 7 });
+    traps.push({ x, y: 9 });
+  }
+  // 12 traps + 4 flanking traps = 16 traps (cost 32)
+  traps.push({ x: 5, y: 6 }, { x: 9, y: 6 }, { x: 5, y: 8 }, { x: 9, y: 8 });
+  return {
+    homePos: { x: 7, y: 10 },
+    edges: [],
+    traps,
+  };
+}
+
+/**
+ * 10. Trapped Funnel Loop (34 edges + 3 choke traps = 40 allowance):
+ * Tests Milestone 6 thesis: traps placed inside a mandatory choke corridor reward architecture.
+ */
+function trappedFunnelLoop(): MazeConfig {
+  const base = gateConnectedLoop();
+  return {
+    ...base,
+    traps: [
+      { x: 7, y: 6 },
+      { x: 7, y: 7 },
+      { x: 7, y: 8 },
+    ],
+  };
+}
+
 export const BENCHMARK_LAYOUTS: BenchmarkLayout[] = [
   {
     id: 'open-field',
@@ -283,5 +319,17 @@ export const BENCHMARK_LAYOUTS: BenchmarkLayout[] = [
     name: 'Random Construction',
     description: 'Seeded random placement of walls and gates.',
     maze: randomConstruction(),
+  },
+  {
+    id: 'open-field-traps',
+    name: 'Open Field + Traps',
+    description: '16 traps with no walls/gates (tests whether traps replace architecture).',
+    maze: openFieldWithTraps(),
+  },
+  {
+    id: 'trapped-funnel-loop',
+    name: 'Trapped Funnel Loop',
+    description: 'Gate-Connected Loop with 3 traps inside the central choke funnel.',
+    maze: trappedFunnelLoop(),
   },
 ];

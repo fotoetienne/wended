@@ -1,7 +1,8 @@
 import { runAutonomousAI } from '../sim/ai.ts';
 import { Simulation } from '../sim/engine.ts';
+import { getLevelById, PROGRESSION_LEVELS } from '../sim/levels.ts';
 import type { BattleMetrics, LevelConfig } from '../sim/types.ts';
-import { DEFAULT_LEVEL } from '../sim/types.ts';
+import { DEFAULT_LEVEL, DEFAULT_SIM_PARAMS } from '../sim/types.ts';
 import { BENCHMARK_LAYOUTS } from './layouts.ts';
 
 export interface BenchmarkSummary {
@@ -18,6 +19,7 @@ export interface BenchmarkSummary {
   avgFirstOffensiveSec: number | null;
   avgGateCrossings: number;
   avgTailgates: number;
+  avgEdgesDiscovered: number;
   avgRecoverySec: number;
 }
 
@@ -50,10 +52,11 @@ export function runBenchmarkSuite(
       .map((r) => r.firstOffensiveTick)
       .filter((t): t is number => t !== null);
 
+    const trapCost = level.params.trapCost ?? DEFAULT_SIM_PARAMS.trapCost;
     summaries.push({
       layoutId: layout.id,
       layoutName: layout.name,
-      allowanceUsed: layout.maze.edges.length,
+      allowanceUsed: layout.maze.edges.length + (layout.maze.traps?.length ?? 0) * trapCost,
       runs: n,
       winRate: wins / n,
       avgDurationSec: avg((m) => m.durationTicks) / 10,
@@ -67,6 +70,7 @@ export function runBenchmarkSuite(
           : null,
       avgGateCrossings: avg((m) => m.gateFriendCrossings),
       avgTailgates: avg((m) => m.gateEnemyTailgates),
+      avgEdgesDiscovered: avg((m) => m.enemyEdgesDiscovered),
       avgRecoverySec: avg((m) => m.friendlyRecoveryTicks) / 10,
     });
   }
@@ -92,10 +96,11 @@ function printTable(title: string, summaries: BenchmarkSummary[]): void {
       pad('1stOff', 7),
       pad('GateX', 6),
       pad('Tailg', 6),
+      pad('DiscE', 6),
       pad('Heal(s)', 7),
     ].join(' ')
   );
-  console.log('-'.repeat(96));
+  console.log('-'.repeat(103));
   for (const s of summaries) {
     console.log(
       [
@@ -109,6 +114,7 @@ function printTable(title: string, summaries: BenchmarkSummary[]): void {
         pad(s.avgFirstOffensiveSec !== null ? `${s.avgFirstOffensiveSec.toFixed(1)}s` : '-', 7),
         pad(s.avgGateCrossings.toFixed(1), 6),
         pad(s.avgTailgates.toFixed(1), 6),
+        pad(s.avgEdgesDiscovered.toFixed(1), 6),
         pad(s.avgRecoverySec.toFixed(1), 7),
       ].join(' ')
     );
@@ -118,16 +124,36 @@ function printTable(title: string, summaries: BenchmarkSummary[]): void {
 // Run when executed directly
 const isMain = process.argv[1]?.endsWith('run.ts');
 if (isMain) {
-  const seeds = [1, 2, 3, 4, 5];
-  const wave12 = runBenchmarkSuite(seeds, {
-    ...DEFAULT_LEVEL,
-    id: 'level-12',
-    name: 'Superior Force (12 initial, 10s spawn)',
-    params: {
-      initialEnemies: 12,
-      firstEnemySpawnTick: 100,
-      enemyProductionInterval: 100,
-    },
-  });
-  printTable('Superior Force (12 initial enemies, 10s spawn)', wave12);
+  const args = process.argv.slice(2);
+  const seedArg = args.find((a) => a.startsWith('--seeds='));
+  const seedCount = seedArg ? Math.max(1, Number(seedArg.split('=')[1]) || 5) : 5;
+  const seeds = Array.from({ length: seedCount }, (_, i) => i + 1);
+
+  const levelArg = args.find((a) => a.startsWith('--level='));
+  const runAll = args.includes('--all-levels');
+
+  let levelsToRun: LevelConfig[];
+  if (levelArg) {
+    const id = levelArg.split('=')[1];
+    const found = getLevelById(id);
+    if (!found) {
+      console.error(`Unknown level: ${id}`);
+      process.exit(1);
+    }
+    levelsToRun = [found];
+  } else if (runAll) {
+    levelsToRun = PROGRESSION_LEVELS;
+  } else {
+    // Default Milestone 5 progression comparison across key capability tiers
+    const keyIds = ['level-2', 'level-4', 'level-5', 'level-6', 'level-8'];
+    levelsToRun = keyIds
+      .map((id) => getLevelById(id))
+      .filter((l): l is LevelConfig => l !== undefined);
+  }
+
+  for (const level of levelsToRun) {
+    const summaries = runBenchmarkSuite(seeds, level);
+    const subtitle = level.description ? ` — ${level.description}` : '';
+    printTable(`${level.name}${subtitle}`, summaries);
+  }
 }
